@@ -1,0 +1,24 @@
+import { lazy, Suspense, useState } from 'react'
+import { GameView } from './components/GameView'
+import { ZoomButtons } from './components/ZoomButtons'
+import type { GameScene } from './game/GameScene'
+
+// Débogueur : absent de la version finale (npm run build)
+const DebugPanel = import.meta.env.DEV ? lazy(() => import('./components/DebugPanel')) : null
+
+export function App() {
+  const [scene, setScene] = useState<GameScene | null>(null)
+
+  return (
+    <>
+      <GameView onScene={setScene} />
+      {!scene && <p className="ui loading">Création de la carte…</p>}
+      {scene && <ZoomButtons scene={scene} />}
+      {scene && DebugPanel && (
+        <Suspense>
+          <DebugPanel scene={scene} />
+        </Suspense>
+      )}
+    </>
+  )
+}
