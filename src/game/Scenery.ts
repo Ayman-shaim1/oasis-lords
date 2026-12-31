@@ -5,7 +5,9 @@ import {
   BOULDER, BUSH, CLIFF, CRAG, FLOWERS, GOLD, LILY, MAP_SIZE, PALM, REEDS, SPECIES,
   tileHash, TREE, type GameMap, type Point,
 } from './map'
-import { ART_SCALE, SHEET, VARIANTS, type SpriteKind } from './sprites'
+import {
+  ART_SCALE, EMPTY, FALLING, RESOURCE_ORIGIN, resourceFrame, SHEET, VARIANTS, type Effect, type ResourceArt, type SpriteKind,
+} from './sprites'
 
 const CHUNK = 400 // taille d'un morceau de carte, en pixels
 const MARGIN = 72 // les sprites débordent de leur morceau
@@ -13,14 +15,27 @@ const PAINT_BUDGET_MS = 7 // temps de dessin maximum par image
 const MAX_GROUNDS = 220 // sols gardés en mémoire
 
 const OBJECT_SPRITES: Record<number, SpriteKind> = {
-  [PALM]: 'palm', [BOULDER]: 'boulder', [CRAG]: 'crag', [CLIFF]: 'cliff',
+  [BOULDER]: 'boulder', [CRAG]: 'crag', [CLIFF]: 'cliff',
 }
 const DECOR_SPRITES: Record<number, SpriteKind> = {
   [BUSH]: 'bush', [FLOWERS]: 'flowers', [REEDS]: 'reeds', [LILY]: 'lily',
 }
 
-/** `tile` : numéro de la case, pour retrouver l'objet et l'enlever. */
-interface Sprite { tile: number; x: number; y: number; frame: string; shadow: number; scale: number; flip: boolean }
+const MINE_SHADOWS = [34, 29, 23, 0] // une mine entamée est plus petite
+const WHITE = 0xffffff
+/** Point d'impact dans les éclats de mine, par rapport au point au sol, en pixels à l'écran. */
+const IMPACT = { x: 26, y: 20 }
+const DARK_LEAVES = 0xb4ccb4
+
+/** `tile` : numéro de la case, pour retrouver l'objet ; `art` : ressource dessinée, à moitié taille. */
+interface Sprite {
+  tile: number; x: number; y: number; frame: string; shadow: number
+  art?: ResourceArt; scale: number; flip: boolean; tint: number
+  fallLeft?: boolean // l'arbre tombera à l'opposé du dernier coup
+}
+const isMine = (art: ResourceArt) => art === 'gold' || art === 'stone'
+/** Hauteur du sol sous le dessin d'une ressource. */
+const groundOf = (s: Sprite) => s.y + (s.art && isMine(s.art) ? 19 : 4)
 
 /**
  * Affiche le sol et le décor par morceaux, uniquement autour de l'écran.
@@ -32,6 +47,7 @@ export class Scenery {
   private cols = Math.ceil(WORLD_W / CHUNK)
   private rows = Math.ceil(WORLD_H / CHUNK)
   private sprites: Sprite[][]
+  private byTile = new Map<number, Sprite>()
   private grounds = new Map<number, Phaser.GameObjects.Image>()
   private shown = new Map<number, Phaser.GameObjects.Image[]>()
   private stale = new Set<number>() // sols à repeindre
@@ -50,64 +66,143 @@ export class Scenery {
     for (const mine of map.mines) {
       const p = toWorld(mine.x, mine.y)
       const hash = tileHash(mine.x, mine.y)
+      const art = mine.kind === GOLD ? 'gold' : 'stone'
       this.add({
-        tile: mine.y * MAP_SIZE + mine.x, x: p.x, y: p.y, frame: mine.kind === GOLD ? 'gold-mine' : 'stone-mine',
-        shadow: 34, scale: ART_SCALE * (0.92 + hash * 0.16), flip: hash * 10 % 1 < 0.5,
+        tile: mine.y * MAP_SIZE + mine.x, x: p.x, y: p.y, art, frame: resourceFrame(art, 0),
+        shadow: MINE_SHADOWS[0], scale: ART_SCALE * (0.92 + hash * 0.16), flip: hash * 10 % 1 < 0.5, tint: WHITE,
       })
     }
   }
 
-  private add(sprite: Sprite) {
-    const cx = Math.min(this.cols - 1, Math.max(0, Math.floor(sprite.x / CHUNK)))
-    const cy = Math.min(this.rows - 1, Math.max(0, Math.floor(sprite.y / CHUNK)))
-    this.sprites[cy * this.cols + cx].push(sprite)
+  private chunkOf({ x, y }: Sprite) {
+    const cx = Math.min(this.cols - 1, Math.max(0, Math.floor(x / CHUNK)))
+    const cy = Math.min(this.rows - 1, Math.max(0, Math.floor(y / CHUNK)))
+    return cy * this.cols + cx
   }
+
+  private add(sprite: Sprite) {
+    this.sprites[this.chunkOf(sprite)].push(sprite)
+    this.byTile.set(sprite.tile, sprite)
+  }
+
+  private spriteAt = ({ x, y }: Point) => this.byTile.get(y * MAP_SIZE + x)
 
   private addTile(x: number, y: number) {
     const object = this.map.objects[y][x]
-    const kind = object === TREE ? 'tree' : OBJECT_SPRITES[object] ?? DECOR_SPRITES[this.map.decor[y][x]]
-    if (!kind) return
+    const isTree = object === TREE || object === PALM
+    const kind = OBJECT_SPRITES[object] ?? DECOR_SPRITES[this.map.decor[y][x]]
+    if (!kind && !isTree) return
     const center = toWorld(x + 0.5, y + 0.5)
     // Léger décalage pour casser l'alignement sur la grille
     const spread = kind === 'cliff' || kind === 'crag' ? 2 : 6
     const px = Math.round(center.x + (tileHash(x, y, 1) - 0.5) * spread * 2)
     const py = Math.round(center.y + (tileHash(x, y, 2) - 0.5) * spread)
+    const place = { tile: y * MAP_SIZE + x, x: px, y: py }
+    if (isTree) {
+      const { art, tint } = object === PALM ? { art: 'palm' as const, tint: WHITE } : this.treeAt(x, y)
+      this.add({
+        ...place, art, tint, frame: resourceFrame(art, 0), shadow: 21,
+        scale: ART_SCALE * (0.86 + tileHash(x, y, 5) * 0.24), flip: tileHash(x, y, 6) < 0.5,
+      })
+      return
+    }
     this.add({
-      tile: y * MAP_SIZE + x, x: px, y: py, frame: this.frameFor(kind, x, y),
-      shadow: object === 0 ? 0 : kind === 'boulder' ? 16 : 21, scale: 1, flip: false,
+      ...place, frame: this.frameFor(kind, x, y), shadow: object === 0 ? 0 : kind === 'boulder' ? 16 : 21,
+      scale: 1, flip: false, tint: WHITE,
     })
   }
 
-  /** Enlève le dessin posé sur une case ; un arbre coupé laisse une souche. */
-  remove({ x, y }: Point, stump = false) {
-    const tile = y * MAP_SIZE + x
-    const id = this.sprites.findIndex(chunk => chunk.some(s => s.tile === tile))
-    if (id < 0) return
-    const chunk = this.sprites[id], i = chunk.findIndex(s => s.tile === tile)
-    const old = chunk[i]
-    if (stump) chunk[i] = { ...old, frame: 'stump', shadow: 0 }
-    else chunk.splice(i, 1)
+  /** Arbre d'une case, selon l'essence de sa forêt. */
+  private treeAt(x: number, y: number): { art: ResourceArt; tint: number } {
+    const mixed = tileHash(x, y, 4)
+    let name: typeof SPECIES[number] = SPECIES[this.map.species[y][x]]
+    // Quelques chênes partout, pour casser la répétition
+    if (name === 'mixte') name = SPECIES[Math.floor(mixed * (SPECIES.length - 1))]
+    else if (mixed < 0.1) name = 'chêne'
+    if (name === 'acacia') return { art: 'acacia', tint: WHITE }
+    if (name === 'palmier') return { art: 'palm', tint: WHITE }
+    return { art: 'oak', tint: name === 'chêne sombre' ? DARK_LEAVES : WHITE }
+  }
 
+  /** Enlève le dessin posé sur une case. */
+  remove(tile: Point) {
+    const old = this.spriteAt(tile)
+    if (!old) return
+    const chunk = this.sprites[this.chunkOf(old)]
+    chunk.splice(chunk.indexOf(old), 1)
+    this.byTile.delete(old.tile)
+    this.redraw(old, old.shadow)
+  }
+
+  /** Montre une ressource plus ou moins entamée. */
+  wear(tile: Point, stage: number) {
+    const s = this.spriteAt(tile)
+    if (!s?.art) return
+    const { shadow } = s
+    s.frame = resourceFrame(s.art, stage)
+    if (isMine(s.art)) s.shadow = MINE_SHADOWS[stage]
+    else if (stage === EMPTY) s.shadow = 0
+    this.redraw(s, shadow)
+  }
+
+  /** Ressource épuisée : l'arbre tombe et laisse une souche, la mine des gravats. */
+  exhaust(tile: Point) {
+    const s = this.spriteAt(tile)
+    if (!s?.art) return
+    this.wear(tile, EMPTY)
+    if (!this.shown.has(this.chunkOf(s))) return // hors de l'écran
+    if (isMine(s.art)) {
+      this.play('dust-mine', s, s.flip)
+      return
+    }
+    const flip = s.fallLeft ?? s.flip
+    const trunk = this.place(this.scene.add.image(0, 0, SHEET), { ...s, flip, frame: resourceFrame(s.art, FALLING) }).setDepth(s.y + 0.2)
+    this.scene.tweens.add({
+      targets: trunk, angle: flip ? -48 : 48, duration: 650, ease: 'Quad.easeIn',
+      onComplete: () => this.play('dust-tree', s, s.flip),
+    })
+    this.scene.tweens.add({ targets: trunk, alpha: 0, delay: 900, duration: 500, onComplete: () => trunk.destroy() })
+  }
+
+  /** Coup d'outil d'un villageois placé en `from` (pixels du monde) : des éclats sautent. */
+  strike(tile: Point, from: Point) {
+    const s = this.spriteAt(tile)
+    if (!s?.art || !this.shown.has(this.chunkOf(s))) return
+    const right = from.x > s.x
+    if (s.art !== 'gold' && s.art !== 'stone') {
+      s.fallLeft = right
+      this.play('chips-wood', s, right)
+      return
+    }
+    // Une mine est large : les éclats partent du bout de la pioche
+    const x = from.x + (right ? -11 : 11), y = from.y - 10 + (s.y - from.y) * 0.3
+    const chips = this.play(`chips-${s.art}`, s, right)
+    chips.setPosition(x + (right ? -IMPACT.x : IMPACT.x), y + IMPACT.y).setDepth(Math.max(s.y, from.y) + 0.4)
+  }
+
+  private play(effect: Effect, s: Sprite, flip: boolean) {
+    const sprite = this.scene.add.sprite(s.x, groundOf(s), SHEET, `${effect}-0`).setOrigin(...RESOURCE_ORIGIN)
+      .setScale(s.scale).setFlipX(flip).setDepth(s.y + 0.4)
+    sprite.once('animationcomplete', () => sprite.destroy())
+    return sprite.play(effect)
+  }
+
+  /** À rappeler après un changement ; `shadow` : ancienne ombre, à effacer du sol. */
+  private redraw(s: Sprite, shadow: number) {
+    const id = this.chunkOf(s)
     for (const image of this.shown.get(id) ?? []) this.pool.push(image.setVisible(false))
-    this.shown.delete(id)
+    if (this.shown.delete(id)) this.showSprites(id)
+    if (shadow === s.shadow && this.byTile.has(s.tile)) return
     // L'ombre peut déborder sur les morceaux voisins
-    const reach = old.shadow + 8
-    const area = { x: old.x - reach, y: old.y - reach, right: old.x + reach, bottom: old.y + reach }
+    const reach = shadow + 8
+    const area = { x: s.x - reach, y: s.y - reach, right: s.x + reach, bottom: s.y + reach }
     for (const near of this.chunksIn(area, 0)) if (this.grounds.has(near)) this.stale.add(near)
     this.complete = false
   }
 
+
   private frameFor(kind: SpriteKind, x: number, y: number) {
     const hash = tileHash(x, y, 3)
-    if (kind === 'tree') {
-      const name = SPECIES[this.map.species[y][x]]
-      const mixed = tileHash(x, y, 4)
-      if (name === 'sapin' || (name === 'mixte' && mixed > 0.7)) return `pine${Math.floor(hash * VARIANTS.pine)}`
-      // Les variantes 0, 3, 6 sont vertes ; 1, 4, 7 sombres ; 2, 5, 8 olive
-      const tone = name === 'mixte' ? Math.floor(mixed * 4) % 3
-        : mixed < 0.12 ? 0 : SPECIES.indexOf(name)
-      return `tree${Math.floor(hash * (VARIANTS.tree / 3)) * 3 + tone}`
-    }
     const variant = Math.floor(hash * VARIANTS[kind])
     // Les montagnes montent vers leur centre
     return kind === 'crag' ? `crag${this.cragHeight(x, y) * 2 + (variant % 2)}` : `${kind}${variant}`
@@ -206,12 +301,14 @@ export class Scenery {
   }
 
   private showSprites(id: number) {
-    this.shown.set(id, this.sprites[id].map(s => {
-      const image = this.pool.pop() ?? this.scene.add.image(0, 0, SHEET)
-      // depth = bas du sprite : ce qui est plus bas passe devant
-      return image.setFrame(s.frame).setOrigin(0.5, 1).setPosition(s.x, s.y + (s.scale === 1 ? 4 : 19))
-        .setScale(s.scale).setFlipX(s.flip).setDepth(s.y).setVisible(true)
-    }))
+    this.shown.set(id, this.sprites[id].map(s => this.place(this.pool.pop() ?? this.scene.add.image(0, 0, SHEET), s)))
+  }
+
+  private place(image: Phaser.GameObjects.Image, s: Sprite) {
+    const [originX, originY] = s.art ? RESOURCE_ORIGIN : [0.5, 1]
+    // depth = bas du sprite : ce qui est plus bas passe devant
+    return image.setFrame(s.frame).setOrigin(originX, originY).setPosition(s.x, groundOf(s))
+      .setScale(s.scale).setFlipX(s.flip).setTint(s.tint).setDepth(s.y).setVisible(true)
   }
 
   private showGround(id: number) {

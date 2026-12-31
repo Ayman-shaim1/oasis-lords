@@ -1,35 +1,52 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import food from '../assets/sprites/icon-food.png'
-import wood from '../assets/sprites/icon-wood.png'
 import type { GameScene } from '../game/GameScene'
-import { BUILD_COST, TRAIN_QUEUE, VILLAGER_COST, type Building, type BuildKind } from '../game/World'
+import {
+  BUILDINGS, TRAIN_QUEUE, TRAINS, UNITS, type BuildingKind, type BuildKind, type Cost, type UnitKind,
+} from '../game/rules'
+import type { Building } from '../game/World'
 import { Overlay } from './Overlay'
+import { RESOURCES } from './resources'
 
 const REFRESH_MS = 150
-const BUILDINGS: [BuildKind, string][] = [['house', 'Maison (B)'], ['farm', 'Champ (C)']]
+const BUILD_BUTTONS: [BuildKind, string][] = [['house', 'Maison (B)'], ['farm', 'Champ (C)'], ['barracks', 'Caserne (K)']]
+const NAMES: Record<BuildingKind, string> = {
+  town: 'Centre-ville', house: 'Maison', farm: 'Champ de blé', barracks: 'Caserne',
+}
+const TRAIN_LABELS: Record<UnitKind, string> = { villager: 'Villageois (V)', soldier: 'Soldat (S)' }
 
-/** Actions de la sélection : bâtir avec des villageois, former au centre-ville. */
+function Price({ cost }: { cost: Cost }) {
+  return RESOURCES.filter(([kind]) => cost[kind]).map(([kind, label, icon]) => (
+    <span key={kind} className="price"><img src={icon} alt={label} /> {cost[kind]}</span>
+  ))
+}
+
+/** Actions de la sélection : bâtir avec des villageois, former des unités. */
 export function CommandPanel({ scene: { selection, world } }: { scene: GameScene }) {
-  const { units, building, placing } = useSyncExternalStore(selection.onChange, selection.getState)
-  const { stock } = useSyncExternalStore(world.onChange, world.getStatus)
+  const { villagers, soldiers, building, placing } = useSyncExternalStore(selection.onChange, selection.getState)
+  useSyncExternalStore(world.onChange, world.getStatus)
 
   if (building) return <BuildingPanel key={building.id} building={building} world={world} />
-  if (!units) return null
+  if (!villagers && !soldiers) return null
+  const title = [
+    villagers && `${villagers} villageois`, soldiers && `${soldiers} soldat${soldiers > 1 ? 's' : ''}`,
+  ].filter(Boolean).join(' · ')
   return (
     <Overlay className="commands">
-      <p>{units} villageois</p>
-      <div className="row">
-        {BUILDINGS.map(([kind, label]) => (
-          <button key={kind} type="button" className={placing === kind ? 'active' : ''}
-            disabled={stock.wood < BUILD_COST[kind]} onClick={() => selection.startPlacing(kind)}>
-            {label} <img src={wood} alt="bois" /> {BUILD_COST[kind]}
-          </button>
-        ))}
-      </div>
+      <p>{title}</p>
+      {villagers > 0 && (
+        <div className="row">
+          {BUILD_BUTTONS.map(([kind, label]) => (
+            <button key={kind} type="button" className={placing === kind ? 'active' : ''}
+              disabled={world.missing(BUILDINGS[kind].cost).length > 0} onClick={() => selection.startPlacing(kind)}>
+              {label} <Price cost={BUILDINGS[kind].cost} />
+            </button>
+          ))}
+        </div>
+      )}
       <small>
         {placing ? 'Clique sur la carte pour bâtir. Échap : annuler.'
-          : stock.wood < BUILD_COST.house ? 'Il manque du bois : clique sur un arbre.'
-            : 'Maison : +5 places. Champ : de la nourriture, un paysan par champ.'}
+          : villagers ? 'Clique sur un arbre, une mine ou un champ pour récolter.'
+            : 'Clique sur un ennemi ou un bâtiment rouge pour attaquer.'}
       </small>
     </Overlay>
   )
@@ -44,27 +61,26 @@ function BuildingPanel({ building, world }: { building: Building; world: GameSce
     return () => clearInterval(timer)
   }, [])
 
-  if (building.kind !== 'town') {
-    return (
-      <Overlay className="commands">
-        <p>{building.kind === 'house' ? 'Maison' : 'Champ de blé'}</p>
-        {building.progress < 1
-          ? <><progress value={building.progress} /><small>Chantier : clique dessus avec des villageois pour aider.</small></>
-          : <small>{building.kind === 'house' ? '+5 places pour la population' : 'Envoie un villageois dessus pour le cultiver.'}</small>}
-      </Overlay>
-    )
-  }
-  const problem = world.trainProblem()
+  const { kind, progress, queue, training } = building
+  const unit = TRAINS[kind]
+  const problem = unit && world.trainProblem(building)
   return (
     <Overlay className="commands">
-      <p>Centre-ville</p>
-      <button type="button" disabled={problem !== null} onClick={() => world.train(building)}>
-        Villageois (V) <img src={food} alt="nourriture" /> {VILLAGER_COST}
-      </button>
-      {building.queue > 0 && (
-        <><progress value={building.training} /><small>En formation : {building.queue} / {TRAIN_QUEUE}</small></>
+      <p>{NAMES[kind]}</p>
+      {progress < 1 && (
+        <><progress value={progress} /><small>Chantier : clique dessus avec des villageois pour aider.</small></>
       )}
-      {problem && <small>{problem}</small>}
+      {progress >= 1 && unit && (
+        <>
+          <button type="button" disabled={problem !== null} onClick={() => world.train(building)}>
+            {TRAIN_LABELS[unit]} <Price cost={UNITS[unit].cost} />
+          </button>
+          {queue > 0 && <><progress value={training} /><small>En formation : {queue} / {TRAIN_QUEUE}</small></>}
+          {problem && <small>{problem}</small>}
+        </>
+      )}
+      {progress >= 1 && kind === 'house' && <small>+{BUILDINGS.house.room} places pour la population</small>}
+      {progress >= 1 && kind === 'farm' && <small>Envoie un villageois dessus pour le cultiver.</small>}
     </Overlay>
   )
 }

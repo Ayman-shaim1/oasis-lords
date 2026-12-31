@@ -2,7 +2,8 @@ import * as Phaser from 'phaser'
 import type { GameScene } from './GameScene'
 import { toTile, toWorld } from './iso'
 import { isWalkable, MAP_SIZE } from './map'
-import { CARRY_MAX, isBuilding, isWorking } from './World'
+import { CARRY_MAX } from './rules'
+import { isBuilding, isFighting, isWorking } from './World'
 
 const LAYER_DEPTH = 1_000_000
 // Dans l'ordre des constantes de map.ts
@@ -50,7 +51,7 @@ export class DebugLayers {
       `Sprites ${scenery.spriteCount}`,
       ...this.describeTile(Math.floor(tile.x), Math.floor(tile.y)),
       ...[...this.scene.selection.selected].slice(0, 8).map(u =>
-        `Unité ${u.id} ${u.path.length ? 'marche' : isWorking(u) ? 'récolte' : isBuilding(u) ? 'bâtit' : 'attend'} ${
+        `Unité ${u.id} ${u.path.length ? 'marche' : isWorking(u) ? 'récolte' : isBuilding(u) ? 'bâtit' : isFighting(u) ? 'combat' : 'attend'} ${
           Math.floor(u.x)}, ${Math.floor(u.y)}${u.carrying ? ` (${u.carrying.amount}/${CARRY_MAX})` : ''}`),
     ].join('\n')
   }

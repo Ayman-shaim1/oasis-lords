@@ -1,8 +1,6 @@
 import type * as Phaser from 'phaser'
+import barracks from '../assets/sprites/barracks.png'
 import construction from '../assets/sprites/construction.png'
-import goldMine from '../assets/sprites/gold-mine.png'
-import stoneMine from '../assets/sprites/stone-mine.png'
-import stump from '../assets/sprites/stump.png'
 import { createRandom } from './map'
 import { Pixels } from './pixels'
 
@@ -12,112 +10,21 @@ import { Pixels } from './pixels'
 
 /** Nombre de variantes par type : images "tree0", "tree1"... */
 export const VARIANTS = {
-  tree: 9, pine: 4, palm: 4, boulder: 4, crag: 8, cliff: 5,
+  boulder: 4, crag: 8, cliff: 5,
   bush: 3, flowers: 3, reeds: 2, lily: 2,
 } as const
 export type SpriteKind = keyof typeof VARIANTS
 
 type Random = () => number
 const LEAVES = [0x16401f, 0x225a24, 0x317529, 0x47922e, 0x69b037, 0x8fca48]
-const TREE_LEAVES = [
-  LEAVES,
-  [0x123820, 0x1b4d26, 0x28652a, 0x3a7d2e, 0x559835, 0x78b442], // vert sombre
-  [0x243f18, 0x38591d, 0x4f7424, 0x6b8f2c, 0x8cab38, 0xafc64c], // vert olive
-]
 
 /** Boule de feuilles : claire en haut à gauche, sombre en dessous. */
-function leafBall(p: Pixels, random: Random, cx: number, cy: number, r: number, light: number, leaves = LEAVES) {
+function leafBall(p: Pixels, random: Random, cx: number, cy: number, r: number, light: number) {
   for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
     if (Math.hypot(x, y) > r + random() * 0.9 - 0.5) continue
     const shade = light + (-x * 0.5 - y) / r * 1.7 + (random() - 0.5) * 1.1
-    p.set(cx + x, cy + y, leaves[Math.max(0, Math.min(5, Math.round(shade)))])
+    p.set(cx + x, cy + y, LEAVES[Math.max(0, Math.min(5, Math.round(shade)))])
   }
-}
-
-function tree(random: Random, variant: number) {
-  const p = new Pixels(44, 50)
-  for (let y = 30; y < 48; y++) {
-    const half = y > 45 ? 3 : 2
-    for (let x = -half; x <= half; x++) p.set(22 + x, y, x < -0.5 ? 0x9a6a3c : x < 1 ? 0x74492a : 0x4c2e1e)
-  }
-  const balls: number[][] = []
-  const rx = 13 + random() * 2, ry = 11 + random() * 2
-  for (let i = 0; i < 9; i++) {
-    const a = (i / 9) * Math.PI * 2 + random() * 0.4
-    balls.push([22 + Math.cos(a) * rx, 21 + Math.sin(a) * ry])
-  }
-  for (let i = 0; i < 7; i++) {
-    const a = random() * Math.PI * 2, d = Math.sqrt(random()) * 0.65
-    balls.push([22 + Math.cos(a) * rx * d, 20 + Math.sin(a) * ry * d])
-  }
-  balls.sort((a, b) => a[1] - b[1])
-  for (const [x, y] of balls) {
-    leafBall(p, random, Math.round(x), Math.round(y), 5 + Math.round(random()), 2.7 - (y - 20) / 11 - (x - 22) / 22,
-      TREE_LEAVES[variant % TREE_LEAVES.length])
-  }
-  p.outline(0x10301a)
-  return p
-}
-
-const NEEDLES = [0x0f3326, 0x184532, 0x235a3f, 0x31724c, 0x4a8f5c, 0x6aad70]
-
-function pine(random: Random) {
-  const p = new Pixels(40, 58)
-  p.rect(18, 46, 4, 9, 0x5f3d24)
-  p.rect(18, 46, 1, 9, 0x8a5a32)
-  const tall = random() * 4
-  // Étages de branches, du bas vers le haut
-  for (let i = 4; i >= 0; i--) {
-    const top = 3 + (4 - tall) + i * 8, half = 5 + i * 2.7 + random(), height = 13
-    for (let y = 0; y < height; y++) {
-      const w = (y / height) * half + 0.6
-      for (let x = -Math.round(w); x <= w; x++) {
-        const fringe = Math.abs(x) % 3 === 0 ? 1 : 0
-        if (y >= height - 1 && fringe) continue
-        const tone = 3.2 - (x / half) * 1.5 - (y / height) * 1.7 + (random() - 0.5) * 1.3
-        p.set(20 + x, top + y + Math.abs(x) * 0.15, NEEDLES[Math.max(0, Math.min(5, Math.round(tone)))])
-      }
-    }
-  }
-  p.outline(0x0b2419)
-  return p
-}
-
-function palm(random: Random) {
-  const p = new Pixels(52, 56)
-  const lean = (random() - 0.5) * 8
-  const topX = 26 + lean, topY = 20
-  for (let y = topY; y < 54; y++) {
-    const t = (y - topY) / (53 - topY)
-    const x = Math.round(topX + (26 - topX) * Math.sin(t * Math.PI / 2))
-    const half = t > 0.85 ? 3 : 2
-    for (let i = -half; i <= half; i++) {
-      p.set(x + i, y, y % 4 === 0 ? 0x5a3820 : i < 0 ? 0xb8854a : i < 2 ? 0x946236 : 0x643f26)
-    }
-  }
-  // Palmes : arcs qui retombent, avec des folioles vers le bas
-  const fronds = Array.from({ length: 10 }, (_, i) => (i / 10) * Math.PI * 2 + random() * 0.35)
-    .sort((a, b) => Math.sin(a) - Math.sin(b))
-  for (const a of fronds) {
-    const length = 19 + random() * 4
-    const front = Math.sin(a) * 0.5 + 0.5
-    for (let s = 0; s <= 40; s++) {
-      const t = s / 40
-      const x = topX + Math.cos(a) * length * t
-      const y = topY - 2 + Math.sin(a) * length * 0.42 * t - Math.sin(t * Math.PI * 0.75) * 8 + t * t * 9
-      const leaf = Math.round(Math.sin(Math.min(1, t * 1.15) * Math.PI) * 4) + 1
-      for (let k = 0; k <= leaf; k++) {
-        if (k > 1 && s % 4 === 0) continue
-        const tone = k === 0 ? 4 + Math.round(front) : k === leaf ? 1 : 2 + Math.round(front)
-        p.set(x + Math.cos(a) * k * 0.4, y + k, LEAVES[tone])
-      }
-    }
-  }
-  p.set(topX - 1, topY + 1, 0xd88a2c)
-  p.set(topX, topY + 2, 0xb96a20)
-  p.set(topX + 2, topY + 1, 0xd88a2c)
-  p.outline(0x14341a)
-  return p
 }
 
 const GREY = [0x3f3a4a, 0x5b5566, 0x7a7383, 0x98909a, 0xaea6aa, 0xc2bab8]
@@ -396,15 +303,33 @@ function townCenter(team: number) {
 // Ils sont deux fois plus fins que le reste du décor : affichés à moitié taille.
 export const ART_SCALE = 0.5
 
-const ART = { 'gold-mine': goldMine, 'stone-mine': stoneMine, stump }
+// Ressources : quatre états par planche, de l'intact à la souche ou aux gravats.
+// Pour un arbre, l'état 2 est le tronc qui bascule.
+const RESOURCE_ARTS = ['oak', 'acacia', 'palm', 'gold', 'stone'] as const
+export type ResourceArt = typeof RESOURCE_ARTS[number]
+const RESOURCE_STAGES = 4
+export const FALLING = 2
+export const EMPTY = 3
+/** Point au sol dans chaque case, en fraction de sa taille ; le même pour les effets. */
+export const RESOURCE_ORIGIN = [160 / 384, 280 / 320] as const
+/** Éclats à chaque coup d'outil, poussière à la fin : noms des animations. */
+const EFFECTS = ['chips-wood', 'chips-gold', 'chips-stone', 'dust-tree', 'dust-mine'] as const
+export type Effect = typeof EFFECTS[number]
+const EFFECT_FRAMES = 6
+const RESOURCE_SHEETS = import.meta.glob<string>('../assets/resources/*.png', { eager: true, query: '?url', import: 'default' })
+
+export const resourceFrame = (art: ResourceArt, stage: number) => `${art}-${stage}`
+
 /** Étapes d'un chantier : fondations, charpente, murs, maison finie. */
 export const BUILD_STAGES = 4
 
 // Personnages : une planche par activité, une ligne par vue, quatre poses par
 // ligne. Le dossier contient aussi water et carry_water : les ajouter ici
 // suffit pour s'en servir.
-export const LOOKS = ['male', 'female'] as const
+export const LOOKS = ['male', 'female', 'soldier'] as const
 export const ACTIONS = ['idle', 'walk', 'chop', 'mine', 'farm', 'build', 'carry_wood', 'carry_stone', 'carry_gold', 'carry_wheat'] as const
+const SOLDIER_ACTIONS: Action[] = ['idle', 'walk', 'chop']
+const actionsOf = (look: Look) => look === 'soldier' ? SOLDIER_ACTIONS : ACTIONS
 export type Look = typeof LOOKS[number]
 export type Action = typeof ACTIONS[number]
 export const POSES = 4
@@ -417,26 +342,24 @@ const UNIT_SHEETS = import.meta.glob<string>('../assets/units/*/*.png', { eager:
 export const unitFrame = (look: Look, team: number, action: Action, view: number, pose: number) =>
   `${look}${team}-${action}-${view}-${pose}`
 
+/** Mort du soldat : quatre images, une seule vue. */
+export const deathFrame = (team: number, pose: number) => `soldier${team}-death-${pose}`
+
 /** À appeler dans preload() de la scène. */
 export function loadArt(scene: Phaser.Scene) {
-  for (const [name, url] of Object.entries(ART)) scene.load.image(`art-${name}`, url)
+  for (const name of [...RESOURCE_ARTS, ...EFFECTS]) scene.load.image(`art-${name}`, RESOURCE_SHEETS[`../assets/resources/${name}.png`])
   scene.load.image('art-construction', construction)
-  for (const look of LOOKS) for (const action of ACTIONS) {
-    scene.load.image(`art-${look}-${action}`, UNIT_SHEETS[`../assets/units/${look}/${action}.png`])
+  scene.load.image('art-barracks', barracks)
+  scene.load.image('art-soldier-death', UNIT_SHEETS['../assets/units/soldier/death.png'])
+  for (const look of LOOKS) for (const action of actionsOf(look)) {
+    const url = UNIT_SHEETS[`../assets/units/${look}/${action}.png`]
+    if (url) scene.load.image(`art-${look}-${action}`, url)
   }
 }
 
 /** `trim` : marges vides coupées pour gagner de la place (taille entière et position dedans). */
 interface Trim { w: number; h: number; x: number; y: number }
 interface Drawing { w: number; h: number; trim?: Trim; drawTo(context: CanvasRenderingContext2D, x: number, y: number): void }
-
-function drawing(w: number, h: number, paint: (context: CanvasRenderingContext2D) => void): Drawing {
-  const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  paint(canvas.getContext('2d')!)
-  return { w, h, drawTo: (context, x, y) => context.drawImage(canvas, x, y) }
-}
 
 const artImage = (scene: Phaser.Scene, name: string) =>
   scene.textures.get(`art-${name}`).getSourceImage() as HTMLImageElement
@@ -491,7 +414,7 @@ const SHEET_SIZE = 2048
 
 export function createSprites(scene: Phaser.Scene) {
   const painters: Record<SpriteKind, (random: Random, variant: number) => Pixels> = {
-    tree, pine, palm, boulder, bush, flowers, reeds, lily,
+    boulder, bush, flowers, reeds, lily,
     // Du plus bas (bord de la montagne) au plus haut (sommet)
     crag: (random, variant) => rocks(random, GREY, 20 + Math.floor(variant / 2) * 13),
     cliff: random => rocks(random, BROWN, 42),
@@ -510,7 +433,11 @@ export function createSprites(scene: Phaser.Scene) {
     // Première ligne : un mur, pas encore utilisé
     const houses = teamSheet(artImage(scene, 'construction'), team)
     for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`house${team}-${i}`, sheetCell(houses, BUILD_STAGES, 2, 1, i)])
-    for (const look of LOOKS) for (const action of ACTIONS) {
+    const camps = teamSheet(artImage(scene, 'barracks'), team)
+    for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`barracks${team}-${i}`, sheetCell(camps, BUILD_STAGES, 1, 0, i)])
+    const deaths = teamSheet(artImage(scene, 'soldier-death'), team)
+    for (let i = 0; i < POSES; i++) sprites.push([deathFrame(team, i), sheetCell(deaths, POSES, 1, 0, i)])
+    for (const look of LOOKS) for (const action of actionsOf(look)) {
       const sheet = teamSheet(artImage(scene, `${look}-${action}`), team)
       for (let view = 0; view < VIEWS; view++) for (let pose = 0; pose < POSES; pose++) {
         sprites.push([unitFrame(look, team, action, view, pose), sheetCell(sheet, POSES, VIEWS, view, pose)])
@@ -518,10 +445,12 @@ export function createSprites(scene: Phaser.Scene) {
     }
   })
 
-  for (const name of Object.keys(ART)) {
-    const image = artImage(scene, name)
-    sprites.push([name, drawing(image.width, image.height, context => context.drawImage(image, 0, 0))])
+  const addRow = (name: string, count: number) => {
+    const sheet = teamSheet(artImage(scene, name), 0)
+    for (let i = 0; i < count; i++) sprites.push([`${name}-${i}`, sheetCell(sheet, count, 1, 0, i)])
   }
+  for (const art of RESOURCE_ARTS) addRow(art, RESOURCE_STAGES)
+  for (const effect of EFFECTS) addRow(effect, EFFECT_FRAMES)
 
   // Rangement par étagères, du plus haut au plus bas, avec 2 pixels d'écart
   sprites.sort((a, b) => b[1].h - a[1].h)
@@ -545,4 +474,8 @@ export function createSprites(scene: Phaser.Scene) {
 
   const frames = Array.from({ length: FALL_FRAMES }, (_, i) => ({ key: SHEET, frame: `waterfall${i}` }))
   scene.anims.create({ key: 'waterfall', frames, frameRate: 8, repeat: -1 })
+  for (const effect of EFFECTS) {
+    const frames = Array.from({ length: EFFECT_FRAMES }, (_, i) => ({ key: SHEET, frame: `${effect}-${i}` }))
+    scene.anims.create({ key: effect, frames, frameRate: 14 })
+  }
 }

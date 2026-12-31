@@ -3,11 +3,12 @@ import { BuildingViews } from './BuildingViews'
 import { CameraControls } from './CameraControls'
 import { toWorld } from './iso'
 import { generateMap, MAP_SIZE, type GameMap } from './map'
+import { sourceStage } from './rules'
 import { Scenery } from './Scenery'
 import { SelectionControls } from './SelectionControls'
 import { createSprites, loadArt, SHEET } from './sprites'
 import { UnitViews } from './UnitViews'
-import { PLAYER, World } from './World'
+import { PLAYER, World, type Source } from './World'
 
 const MAX_STEP = 0.1 // secondes : évite un bond après une pause de l'onglet
 
@@ -43,11 +44,14 @@ export class GameScene extends Phaser.Scene {
     createSprites(this)
     this.scenery = new Scenery(this, this.map)
     // La dernière case d'une ressource porte son dessin
-    this.world.onSourceGone = ({ kind, tiles }) => this.scenery.remove(tiles[tiles.length - 1], kind === 'wood')
+    const drawn = ({ tiles }: Source) => tiles[tiles.length - 1]
+    this.world.onSourceWorn = source => this.scenery.wear(drawn(source), sourceStage(source.kind, source.left))
+    this.world.onSourceGone = source => this.scenery.exhaust(drawn(source))
     this.world.onBuilt = tiles => tiles.forEach(tile => this.scenery.remove(tile))
     this.drawLandmarks()
     this.drawBorder()
     this.views = new UnitViews(this, this.world)
+    this.views.onStrike = u => this.scenery.strike(drawn(u.job!.source), toWorld(u.x, u.y))
     this.buildings = new BuildingViews(this, this.world)
     this.camera = new CameraControls(this)
     this.selection = new SelectionControls(this, this.world, this.views, this.buildings)

@@ -32,7 +32,7 @@ export const REEDS = 3
 export const LILY = 4
 
 // Essences : chaque forêt a la sienne
-export const SPECIES = ['vert', 'sombre', 'olive', 'sapin', 'mixte'] as const
+export const SPECIES = ['chêne', 'chêne sombre', 'acacia', 'palmier', 'mixte'] as const
 
 // Quantités pour une carte de 320 x 320, ajustées selon MAP_SIZE
 const FOREST_COUNT = 165

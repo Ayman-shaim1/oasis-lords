@@ -2,10 +2,14 @@ import * as Phaser from 'phaser'
 import { toTile, toWorld } from './iso'
 import type { Point } from './map'
 import { BUILD_STAGES, SHEET } from './sprites'
-import { BUILD_HALF, PLAYER, type Building, type BuildKind, type World } from './World'
+import { BUILDINGS, type BuildKind } from './rules'
+import { drawBar } from './UnitViews'
+import { PLAYER, type Building, type World } from './World'
 
-const HOUSE_SCALE = 2 / 3 // le socle dessiné couvre alors exactement 2 x 2 cases
-const HOUSE_MARGIN = 8 // pixels vides sous le dessin
+// Échelle : le socle dessiné couvre exactement ses cases. Marge : pixels vides dessous.
+const DRAWN: Record<BuildKind, { scale: number; margin: number }> = {
+  house: { scale: 2 / 3, margin: 8 }, farm: { scale: 1, margin: 0 }, barracks: { scale: 0.5, margin: 2 },
+}
 const FARM_DEPTH = -0.8 // au sol, sous les unités et leurs cercles
 const TOP = 900_000
 
@@ -31,14 +35,13 @@ export class BuildingViews {
 
   private frameOf(kind: BuildKind, team: number, progress: number) {
     const stage = progress >= 1 ? BUILD_STAGES - 1 : Math.floor(progress * (BUILD_STAGES - 1))
-    return kind === 'house' ? `house${team}-${stage}` : `farm-${stage}`
+    return kind === 'farm' ? `farm-${stage}` : `${kind}${team}-${stage}`
   }
 
   private place(image: Phaser.GameObjects.Image, kind: BuildKind, at: Point) {
-    const half = BUILD_HALF[kind], front = toWorld(at.x + half, at.y + half)
-    const scale = kind === 'house' ? HOUSE_SCALE : 1
-    return image.setOrigin(0.5, 1).setScale(scale)
-      .setPosition(front.x, front.y + (kind === 'house' ? HOUSE_MARGIN * HOUSE_SCALE : 0))
+    const { half } = BUILDINGS[kind], { scale, margin } = DRAWN[kind]
+    const front = toWorld(at.x + half, at.y + half)
+    return image.setOrigin(0.5, 1).setScale(scale).setPosition(front.x, front.y + margin * scale)
   }
 
   private create(b: Building) {
@@ -50,6 +53,16 @@ export class BuildingViews {
     return image
   }
 
+  private dropDestroyed() {
+    for (const [b, image] of this.sprites) {
+      if (this.world.buildings.includes(b)) continue
+      this.sprites.delete(b)
+      this.scene.tweens.add({
+        targets: image, scaleY: 0.1, alpha: 0, duration: 900, ease: 'Quad.easeIn', onComplete: () => image.destroy(),
+      })
+    }
+  }
+
   /** Coins d'un carré de cases, à l'écran. */
   private diamond({ x, y }: Point, half: number) {
     return [[x - half, y - half], [x + half, y - half], [x + half, y + half], [x - half, y + half]]
@@ -59,6 +72,7 @@ export class BuildingViews {
   update(selected: Building | null) {
     this.bars.clear()
     this.outline.clear()
+    if (this.sprites.size > this.world.buildings.length) this.dropDestroyed()
     for (const b of this.world.buildings) {
       const image = this.sprites.get(b) ?? this.create(b)
       if (b.kind !== 'town') image.setFrame(this.frameOf(b.kind, b.team, b.progress))
@@ -66,6 +80,11 @@ export class BuildingViews {
         const p = toWorld(b.x, b.y)
         this.bars.fillStyle(0x17120d).fillRect(p.x - 17, p.y - 58, 34, 5)
           .fillStyle(0x7ed957).fillRect(p.x - 16, p.y - 57, 32 * b.progress, 3)
+      }
+      const { hp } = BUILDINGS[b.kind]
+      if (b.hp < hp) {
+        const p = toWorld(b.x, b.y)
+        drawBar(this.bars, p.x, p.y - 50 - b.half * 10, 44, b.hp / hp)
       }
     }
     if (!selected) return
@@ -80,7 +99,7 @@ export class BuildingViews {
     this.ghost.setVisible(at !== null)
     if (!at) return
     this.place(this.ghost, kind, at).setFrame(this.frameOf(kind, PLAYER, 1)).setTint(allowed ? 0xffffff : 0xff7060)
-    this.ghostGround.fillStyle(allowed ? 0x7ed957 : 0xff3020, 0.35).fillPoints(this.diamond(at, BUILD_HALF[kind]), true)
+    this.ghostGround.fillStyle(allowed ? 0x7ed957 : 0xff3020, 0.35).fillPoints(this.diamond(at, BUILDINGS[kind].half), true)
   }
 
   /** Bâtiment dessiné sous ce point, le plus en avant d'abord. */
@@ -95,7 +114,7 @@ export class BuildingViews {
         continue
       }
       const p = toWorld(b.x, b.y)
-      const width = b.half * 28, height = b.kind === 'town' ? 70 : 42
+      const width = b.half * 28, height = b.kind === 'house' ? 42 : 70
       if (b.team !== team || Math.abs(x - p.x) > width) continue
       if (y < p.y - height || y > p.y + b.half * 17 - Math.abs(x - p.x) / 2) continue
       if (!best || p.y > toWorld(best.x, best.y).y) best = b

@@ -72,6 +72,12 @@ export class CameraControls {
     this.listeners.forEach(listener => listener())
   }
 
+  /** Centre la caméra sur un point du monde, sans sortir de la carte. */
+  lookAt(x: number, y: number) {
+    const { midPoint } = this.scene.cameras.main
+    this.move(x - midPoint.x, y - midPoint.y)
+  }
+
   private move(dx: number, dy: number) {
     const cam = this.scene.cameras.main
     // Le centre de l'écran reste toujours à l'intérieur du losange

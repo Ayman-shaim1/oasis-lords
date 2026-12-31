@@ -2,25 +2,27 @@ import * as Phaser from 'phaser'
 import { toTile, toWorld } from './iso'
 import type { UnitViews } from './UnitViews'
 import type { BuildingViews } from './BuildingViews'
-import { BUILD_COST, BUILD_HALF, inMap, PLAYER, type Building, type BuildKind, type Unit, type World } from './World'
+import { BUILDINGS, type BuildKind } from './rules'
+import { ENEMY, inMap, PLAYER, type Building, type Unit, type World } from './World'
 
 const DRAG_START = 10 // pixels écran avant de tracer un rectangle
 const TOP = 900_000
-const RESOURCE_HEIGHT = 32 // pixels
+const RESOURCE_HEIGHT = 48 // pixels
 
 /** Ce que l'interface affiche de la sélection. */
-interface SelectionState { units: number; building: Building | null; placing: BuildKind | null }
+interface SelectionState { villagers: number; soldiers: number; building: Building | null; placing: BuildKind | null }
 
 /**
  * Clic gauche : choisir une unité, tracer un rectangle, ou déplacer la
  * sélection si on clique sur le sol. Clic droit : déplacer. Échap : désélectionner.
- * B : bâtir une maison. C : un champ. V : former un villageois au centre-ville choisi.
+ * Clic sur un ennemi : attaquer.
+ * B : bâtir une maison. C : un champ. K : une caserne. V ou S : former une unité.
  */
 export class SelectionControls {
   readonly selected = new Set<Unit>()
   building: Building | null = null
   private placing: BuildKind | null = null
-  private state: SelectionState = { units: 0, building: null, placing: null }
+  private state: SelectionState = { villagers: 0, soldiers: 0, building: null, placing: null }
   private listeners = new Set<() => void>()
   private scene: Phaser.Scene
   private world: World
@@ -63,7 +65,10 @@ export class SelectionControls {
     })
     keyboard.on('keydown-B', () => this.startPlacing('house'))
     keyboard.on('keydown-C', () => this.startPlacing('farm'))
-    keyboard.on('keydown-V', () => { if (this.building) world.train(this.building) })
+    keyboard.on('keydown-K', () => this.startPlacing('barracks'))
+    const train = () => { if (this.building) world.train(this.building) }
+    keyboard.on('keydown-V', train)
+    keyboard.on('keydown-S', train)
   }
 
   // Fonctions fléchées : passées telles quelles à React
@@ -74,7 +79,7 @@ export class SelectionControls {
   }
 
   private changed() {
-    this.state = { units: this.selected.size, building: this.building, placing: this.placing }
+    this.state = { villagers: this.villagers().length, soldiers: this.selected.size - this.villagers().length, building: this.building, placing: this.placing }
     this.listeners.forEach(listener => listener())
   }
 
@@ -87,7 +92,7 @@ export class SelectionControls {
 
   /** Choisir où les villageois sélectionnés vont bâtir. */
   startPlacing = (kind: BuildKind) => {
-    if (!this.selected.size || this.world.getStatus().stock.wood < BUILD_COST[kind]) return
+    if (!this.villagers().length || this.world.missing(BUILDINGS[kind].cost).length) return
     this.placing = kind
     this.changed()
   }
@@ -101,13 +106,13 @@ export class SelectionControls {
   /** Centre du futur bâtiment : un coin de case, ou un milieu si son côté est impair. */
   private siteAt(p: Phaser.Input.Pointer, kind: BuildKind) {
     const point = this.worldPoint(p), tile = toTile(point.x, point.y)
-    const shift = BUILD_HALF[kind] % 1
+    const shift = BUILDINGS[kind].half % 1
     return { x: Math.round(tile.x - shift) + shift, y: Math.round(tile.y - shift) + shift }
   }
 
   private build(p: Phaser.Input.Pointer) {
     const kind = this.placing!
-    if (this.world.build(kind, this.siteAt(p, kind), [...this.selected])) this.stopPlacing()
+    if (this.world.build(kind, this.siteAt(p, kind), this.villagers())) this.stopPlacing()
   }
 
   private worldPoint(p: Phaser.Input.Pointer) {
@@ -129,7 +134,7 @@ export class SelectionControls {
     // Maj : ajouter à la sélection, ou retirer une unité déjà choisie
     const add = (p.event as MouseEvent).shiftKey
     const building = this.dragging || one ? null : this.buildings.buildingAt(point.x, point.y, PLAYER)
-    const useful = building && (building.progress < 1 || building.kind === 'farm' ? this.selected.size > 0 : this.loadedUnits().length > 0)
+    const useful = building && (building.progress < 1 || building.kind === 'farm' ? this.villagers().length > 0 : this.loadedUnits().length > 0)
     // Clic simple sur le sol : la sélection s'y rend (pratique au pavé tactile)
     const moving = !this.dragging && !one
     if (building && !useful) this.select([], building)
@@ -144,6 +149,10 @@ export class SelectionControls {
     this.box.clear()
   }
 
+  private villagers() {
+    return [...this.selected].filter(u => u.kind === 'villager')
+  }
+
   private loadedUnits() {
     return [...this.selected].filter(u => u.carrying?.amount)
   }
@@ -152,9 +161,18 @@ export class SelectionControls {
     const target = toTile(point.x, point.y)
     if (!this.selected.size || !inMap(target)) return
     const units = [...this.selected]
+    const enemy = this.views.unitAt(point.x, point.y, ENEMY) ?? this.buildings.buildingAt(point.x, point.y, ENEMY)
+    if (enemy) {
+      this.world.attack(units, enemy)
+      this.showMarker(enemy, 0xff5040)
+      return
+    }
+    // Les villageois travaillent ; les soldats sélectionnés avec eux les accompagnent
+    const villagers = this.villagers(), soldiers = units.filter(u => u.kind === 'soldier')
     const building = this.buildings.buildingAt(point.x, point.y, PLAYER)
-    if (building && building.progress < 1) {
-      this.world.sendToSite(units, building)
+    if (building && building.progress < 1 && villagers.length) {
+      this.world.sendToSite(villagers, building)
+      if (soldiers.length) this.world.moveUnits(soldiers, target)
       this.showMarker(target)
       return
     }
@@ -167,7 +185,9 @@ export class SelectionControls {
       this.showMarker(target)
       return
     }
-    const arrivals = resource ? this.world.gather(units, resource) : this.world.moveUnits(units, target)
+    const working = resource && villagers.length > 0
+    const arrivals = working ? this.world.gather(villagers, resource) : this.world.moveUnits(units, target)
+    if (working && soldiers.length) this.world.moveUnits(soldiers, target)
     if (arrivals.length) this.showMarker(arrivals[0])
   }
 
@@ -183,10 +203,10 @@ export class SelectionControls {
   }
 
   /** Cercle qui se referme à l'endroit de l'ordre. */
-  private showMarker(tile: { x: number; y: number }) {
+  private showMarker(tile: { x: number; y: number }, color = 0xffe27a) {
     const p = toWorld(tile.x, tile.y)
     const marker = this.scene.add.graphics({ x: p.x, y: p.y }).setDepth(TOP)
-    marker.lineStyle(3, 0x1c3016).strokeEllipse(0, 0, 28, 14).lineStyle(1.5, 0xffe27a).strokeEllipse(0, 0, 28, 14)
+    marker.lineStyle(3, 0x1c3016).strokeEllipse(0, 0, 28, 14).lineStyle(1.5, color).strokeEllipse(0, 0, 28, 14)
     this.scene.tweens.add({
       targets: marker, scale: 0.3, alpha: 0.2, duration: 450, onComplete: () => marker.destroy(),
     })
@@ -198,6 +218,13 @@ export class SelectionControls {
   }
 
   update() {
+    // Oublier les morts et les bâtiments détruits
+    const dead = [...this.selected].filter(u => u.hp <= 0)
+    if (dead.length || (this.building && this.building.hp <= 0)) {
+      dead.forEach(u => this.selected.delete(u))
+      if (this.building && this.building.hp <= 0) this.building = null
+      this.changed()
+    }
     if (this.placing) {
       const at = this.siteAt(this.scene.input.activePointer, this.placing)
       this.buildings.showGhost(at, this.placing, this.world.canBuildAt(this.placing, at))
