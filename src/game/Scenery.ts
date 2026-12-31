@@ -6,6 +6,7 @@ import {
   tileHash, TREE, type GameMap,
 } from './map'
 import { ART_SCALE, SHEET, VARIANTS, type SpriteKind } from './sprites'
+import type { Source } from './World'
 
 const CHUNK = 400 // taille d'un morceau de carte, en pixels
 const MARGIN = 72 // les sprites débordent de leur morceau
@@ -19,7 +20,8 @@ const DECOR_SPRITES: Record<number, SpriteKind> = {
   [BUSH]: 'bush', [FLOWERS]: 'flowers', [REEDS]: 'reeds', [LILY]: 'lily',
 }
 
-interface Sprite { x: number; y: number; frame: string; shadow: number; scale: number; flip: boolean }
+/** `tile` : numéro de la case, pour retrouver l'objet et l'enlever. */
+interface Sprite { tile: number; x: number; y: number; frame: string; shadow: number; scale: number; flip: boolean }
 
 /**
  * Affiche le sol et le décor par morceaux, uniquement autour de l'écran.
@@ -33,6 +35,8 @@ export class Scenery {
   private sprites: Sprite[][]
   private grounds = new Map<number, Phaser.GameObjects.Image>()
   private shown = new Map<number, Phaser.GameObjects.Image[]>()
+  private stale = new Set<number>() // sols à repeindre
+  private paints = 0
   private lastView = ''
   private complete = false
   private pool: Phaser.GameObjects.Image[] = []
@@ -48,7 +52,7 @@ export class Scenery {
       const p = toWorld(mine.x, mine.y)
       const hash = tileHash(mine.x, mine.y)
       this.add({
-        x: p.x, y: p.y, frame: mine.kind === GOLD ? 'gold-mine' : 'stone-mine',
+        tile: mine.y * MAP_SIZE + mine.x, x: p.x, y: p.y, frame: mine.kind === GOLD ? 'gold-mine' : 'stone-mine',
         shadow: 34, scale: ART_SCALE * (0.92 + hash * 0.16), flip: hash * 10 % 1 < 0.5,
       })
     }
@@ -70,9 +74,29 @@ export class Scenery {
     const px = Math.round(center.x + (tileHash(x, y, 1) - 0.5) * spread * 2)
     const py = Math.round(center.y + (tileHash(x, y, 2) - 0.5) * spread)
     this.add({
-      x: px, y: py, frame: this.frameFor(kind, x, y),
+      tile: y * MAP_SIZE + x, x: px, y: py, frame: this.frameFor(kind, x, y),
       shadow: object === 0 ? 0 : kind === 'boulder' ? 16 : 21, scale: 1, flip: false,
     })
+  }
+
+  /** Enlève un arbre (il laisse une souche) ou une mine de l'écran. */
+  remove({ kind, tiles }: Source) {
+    const { x, y } = tiles[tiles.length - 1]
+    const tile = y * MAP_SIZE + x
+    const id = this.sprites.findIndex(chunk => chunk.some(s => s.tile === tile))
+    if (id < 0) return
+    const chunk = this.sprites[id], i = chunk.findIndex(s => s.tile === tile)
+    const old = chunk[i]
+    if (kind === 'wood') chunk[i] = { ...old, frame: 'stump', shadow: 0 }
+    else chunk.splice(i, 1)
+
+    for (const image of this.shown.get(id) ?? []) this.pool.push(image.setVisible(false))
+    this.shown.delete(id)
+    // L'ombre peut déborder sur les morceaux voisins
+    const reach = old.shadow + 8
+    const area = { x: old.x - reach, y: old.y - reach, right: old.x + reach, bottom: old.y + reach }
+    for (const near of this.chunksIn(area, 0)) if (this.grounds.has(near)) this.stale.add(near)
+    this.complete = false
   }
 
   private frameFor(kind: SpriteKind, x: number, y: number) {
@@ -130,16 +154,31 @@ export class Scenery {
         break
       }
     }
+    // Un seul par image : l'ancien sol reste affiché en attendant
+    const [stale] = this.stale
+    if (this.complete && stale !== undefined) {
+      this.stale.delete(stale)
+      const old = this.grounds.get(stale)
+      if (old) {
+        this.showGround(stale)
+        this.dropGround(old)
+      }
+      this.complete = this.stale.size === 0
+    }
     if (this.grounds.size > MAX_GROUNDS) {
       for (const [id, image] of this.grounds) {
         if (this.grounds.size <= MAX_GROUNDS) break
         if (nearby.has(id)) continue
-        const key = image.texture.key
-        image.destroy()
-        this.scene.textures.remove(key)
+        this.dropGround(image)
         this.grounds.delete(id)
       }
     }
+  }
+
+  private dropGround(image: Phaser.GameObjects.Image) {
+    const key = image.texture.key
+    image.destroy()
+    this.scene.textures.remove(key)
   }
 
   /** Nombre de sprites affichés, pour le débogueur. */
@@ -149,7 +188,7 @@ export class Scenery {
     return count
   }
 
-  private chunksIn(view: Phaser.Geom.Rectangle, margin: number) {
+  private chunksIn(view: Pick<Phaser.Geom.Rectangle, 'x' | 'y' | 'right' | 'bottom'>, margin: number) {
     const ids = new Set<number>()
     const x0 = Math.max(0, Math.floor((view.x - margin) / CHUNK))
     const x1 = Math.min(this.cols - 1, Math.floor((view.right + margin) / CHUNK))
@@ -185,7 +224,7 @@ export class Scenery {
       const near = this.sprites[(cy + j) * this.cols + cx + i]
       if (near) shadows.push(...near.filter(s => s.shadow > 0))
     }
-    const key = `ground${id}`
+    const key = `ground${id}-${this.paints++}`
     this.paintGround(key, cx * CHUNK, cy * CHUNK, CHUNK, shadows)
     this.grounds.set(id, this.scene.add.image(cx * CHUNK, cy * CHUNK, key).setOrigin(0).setDepth(-10))
   }

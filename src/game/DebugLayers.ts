@@ -2,6 +2,7 @@ import * as Phaser from 'phaser'
 import type { GameScene } from './GameScene'
 import { toTile, toWorld } from './iso'
 import { isWalkable, MAP_SIZE } from './map'
+import { CARRY_MAX, isWorking } from './World'
 
 const LAYER_DEPTH = 1_000_000
 // Dans l'ordre des constantes de map.ts
@@ -49,7 +50,8 @@ export class DebugLayers {
       `Sprites ${scenery.spriteCount}`,
       ...this.describeTile(Math.floor(tile.x), Math.floor(tile.y)),
       ...[...this.scene.selection.selected].slice(0, 8).map(u =>
-        `Unité ${u.id} ${u.path.length ? 'marche' : 'attend'} ${Math.floor(u.x)}, ${Math.floor(u.y)}`),
+        `Unité ${u.id} ${u.path.length ? 'marche' : isWorking(u) ? 'récolte' : 'attend'} ${
+          Math.floor(u.x)}, ${Math.floor(u.y)}${u.carrying ? ` (${u.carrying.amount}/${CARRY_MAX})` : ''}`),
     ].join('\n')
   }
 
@@ -78,10 +80,11 @@ export class DebugLayers {
 
   private describeTile(x: number, y: number) {
     if (x < 0 || y < 0 || x >= MAP_SIZE || y >= MAP_SIZE) return ['Case    hors carte', '', '']
+    const left = this.scene.world.sourceAt(x, y)?.left
     const object = OBJECT_NAMES[this.scene.map.objects[y][x]]
     return [
       `Case    ${x}, ${y}`,
-      `Sol     ${GROUND_NAMES[this.scene.map.terrain[y][x]]}${object && ` + ${object}`}`,
+      `Sol     ${GROUND_NAMES[this.scene.map.terrain[y][x]]}${object && ` + ${object}`}${left === undefined ? '' : ` (reste ${left})`}`,
       `Passage ${isWalkable(this.scene.map, x, y) ? 'libre' : 'bloqué'}`,
     ]
   }
@@ -106,7 +109,7 @@ export class DebugLayers {
   private drawBlocked() {
     if (!this.layers.blocked.visible) return
     const view = this.scene.cameras.main.worldView
-    const key = `${view.x},${view.y},${view.width}`
+    const key = `${view.x},${view.y},${view.width},${this.scene.world.paths.version}`
     if (key === this.blockedView) return
     this.blockedView = key
     const g = this.layers.blocked.clear().fillStyle(0xff2020, 0.4)

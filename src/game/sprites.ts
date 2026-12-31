@@ -1,19 +1,7 @@
 import type * as Phaser from 'phaser'
-import farmer from '../assets/sprites/farmer.png'
 import goldMine from '../assets/sprites/gold-mine.png'
-import lumberjack from '../assets/sprites/lumberjack.png'
-import miner from '../assets/sprites/miner.png'
 import stoneMine from '../assets/sprites/stone-mine.png'
-import villagerBackSide from '../assets/sprites/villager-back-side.png'
-import villagerBack from '../assets/sprites/villager-back.png'
-import villagerFront from '../assets/sprites/villager-front.png'
-import villagerFrontSide from '../assets/sprites/villager-front-side.png'
-import villagerSide from '../assets/sprites/villager-side.png'
-import womanBackSide from '../assets/sprites/woman-back-side.png'
-import womanBack from '../assets/sprites/woman-back.png'
-import womanFront from '../assets/sprites/woman-front.png'
-import womanFrontSide from '../assets/sprites/woman-front-side.png'
-import womanSide from '../assets/sprites/woman-side.png'
+import stump from '../assets/sprites/stump.png'
 import { createRandom } from './map'
 import { Pixels } from './pixels'
 
@@ -374,40 +362,40 @@ function townCenter(team: number) {
   return p
 }
 
-export const WALK_FRAMES = 4
-
-// --- Dessins importés (src/assets/sprites) ----------------------------------
+// --- Dessins importés (src/assets) -------------------------------------------
 // Ils sont deux fois plus fins que le reste du décor : affichés à moitié taille.
 export const ART_SCALE = 0.5
 
-const ART = {
-  'villager-front': villagerFront, 'villager-front-side': villagerFrontSide, 'villager-side': villagerSide,
-  'villager-back-side': villagerBackSide, 'villager-back': villagerBack,
-  'woman-front': womanFront, 'woman-front-side': womanFrontSide, 'woman-side': womanSide,
-  'woman-back-side': womanBackSide, 'woman-back': womanBack,
-  miner, lumberjack, farmer,
-  'gold-mine': goldMine, 'stone-mine': stoneMine,
-}
-type ArtName = keyof typeof ART
-// Personnages avec un seul dessin, et hauteur de leurs genoux dans l'image
-const STILL_PEOPLE: [ArtName, number][] = [
-  ['miner', 0.752], ['lumberjack', 0.752], ['farmer', 0.752],
-]
-// Planches : images 0 à 3 au repos, 4 à 7 en marche
-const SHEET_CELLS = 8
+const ART = { 'gold-mine': goldMine, 'stone-mine': stoneMine, stump }
 
-/** Personnages animés : une planche par vue. */
-const ANIMATED = ['villager', 'woman'] as const
+// Personnages : une planche par activité, une ligne par vue, quatre poses par
+// ligne. Le dossier contient aussi build, farm, water... : les ajouter ici
+// suffit pour s'en servir.
+export const LOOKS = ['male', 'female'] as const
+export const ACTIONS = ['idle', 'walk', 'chop', 'mine', 'carry_wood', 'carry_stone', 'carry_gold'] as const
+export type Look = typeof LOOKS[number]
+export type Action = typeof ACTIONS[number]
+export const POSES = 4
+/** De face à dos, en passant par la droite ; la gauche est le miroir de la droite. */
+export const VIEWS = 5
+/** Pixels sous les pieds dans chaque case : les outils descendent plus bas que le sol. */
+export const FOOT = 4
+const UNIT_SHEETS = import.meta.glob<string>('../assets/units/*/*.png', { eager: true, query: '?url', import: 'default' })
 
-/** Vues dessinées, de face à dos ; la gauche est le miroir de la droite. */
-export const VIEWS = ['front', 'front-side', 'side', 'back-side', 'back'] as const
+export const unitFrame = (look: Look, team: number, action: Action, view: number, pose: number) =>
+  `${look}${team}-${action}-${view}-${pose}`
 
 /** À appeler dans preload() de la scène. */
 export function loadArt(scene: Phaser.Scene) {
   for (const [name, url] of Object.entries(ART)) scene.load.image(`art-${name}`, url)
+  for (const look of LOOKS) for (const action of ACTIONS) {
+    scene.load.image(`art-${look}-${action}`, UNIT_SHEETS[`../assets/units/${look}/${action}.png`])
+  }
 }
 
-interface Drawing { w: number; h: number; drawTo(context: CanvasRenderingContext2D, x: number, y: number): void }
+/** `trim` : marges vides coupées pour gagner de la place (taille entière et position dedans). */
+interface Trim { w: number; h: number; x: number; y: number }
+interface Drawing { w: number; h: number; trim?: Trim; drawTo(context: CanvasRenderingContext2D, x: number, y: number): void }
 
 function drawing(w: number, h: number, paint: (context: CanvasRenderingContext2D) => void): Drawing {
   const canvas = document.createElement('canvas')
@@ -417,7 +405,7 @@ function drawing(w: number, h: number, paint: (context: CanvasRenderingContext2D
   return { w, h, drawTo: (context, x, y) => context.drawImage(canvas, x, y) }
 }
 
-const artImage = (scene: Phaser.Scene, name: ArtName) =>
+const artImage = (scene: Phaser.Scene, name: string) =>
   scene.textures.get(`art-${name}`).getSourceImage() as HTMLImageElement
 
 /** Remplace le bleu des vêtements par la couleur de l'équipe. */
@@ -434,36 +422,39 @@ function recolor(context: CanvasRenderingContext2D, w: number, h: number, team: 
   context.putImageData(pixels, 0, 0)
 }
 
-/** Une image d'une planche d'animation (images de même largeur, sur une ligne). */
-function sheetCell(image: HTMLImageElement, cell: number, team: number) {
-  const w = image.width / SHEET_CELLS, h = image.height
-  return drawing(w, h, context => {
-    context.drawImage(image, cell * w, 0, w, h, 0, 0, w, h)
-    recolor(context, w, h, team)
-  })
+/** Une pose d'une planche de personnage, sans ses marges vides. */
+function unitPose(sheet: CanvasRenderingContext2D, view: number, pose: number): Drawing {
+  const w = sheet.canvas.width / POSES, h = sheet.canvas.height / VIEWS
+  const { data } = sheet.getImageData(pose * w, view * h, w, h)
+  let x0 = w, y0 = h, x1 = 0, y1 = 0
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if (!data[(y * w + x) * 4 + 3]) continue
+    x0 = Math.min(x0, x)
+    x1 = Math.max(x1, x + 1)
+    y0 = Math.min(y0, y)
+    y1 = y + 1
+  }
+  const cw = x1 - x0, ch = y1 - y0
+  return {
+    w: cw, h: ch, trim: { w, h, x: x0, y: y0 },
+    drawTo: (context, x, y) => context.drawImage(sheet.canvas, pose * w + x0, view * h + y0, cw, ch, x, y, cw, ch),
+  }
 }
 
-/** Dessin fixe ; en attendant une vraie planche, une jambe se lève sur les images 1 et 3. */
-function stillPerson(image: HTMLImageElement, team: number, frame: number, kneeRatio: number) {
-  const { width: w, height: h } = image
-  const knees = Math.round(h * kneeRatio)
-  const between = Math.round(w * 0.487) // entre les deux jambes
-  return drawing(w, h, context => {
-    const lifted = frame === 1 ? 0 : frame === 3 ? 1 : -1
-    context.drawImage(image, 0, 0, w, knees, 0, frame % 2 ? 0 : 1, w, knees)
-    // Les jambes passent sous la tunique
-    context.globalCompositeOperation = 'destination-over'
-    for (const leg of [0, 1]) {
-      const x = leg ? between : 0, width = leg ? w - between : between
-      context.drawImage(image, x, knees - 4, width, h - knees + 4, x, knees - 4 - (leg === lifted ? 4 : 0), width, h - knees + 4)
-    }
-    recolor(context, w, h, team)
-  })
+/** Planche d'un personnage aux couleurs de son équipe. */
+function unitSheet(image: HTMLImageElement, team: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  const context = canvas.getContext('2d', { willReadFrequently: true })!
+  context.drawImage(image, 0, 0)
+  recolor(context, image.width, image.height, team)
+  return context
 }
 
 /** Texture unique contenant tous les sprites : la carte graphique dessine tout d'un coup. */
 export const SHEET = 'sprites'
-const SHEET_SIZE = 1024
+const SHEET_SIZE = 2048
 
 export function createSprites(scene: Phaser.Scene) {
   const painters: Record<SpriteKind, (random: Random, variant: number) => Pixels> = {
@@ -482,15 +473,15 @@ export function createSprites(scene: Phaser.Scene) {
 
   TEAMS.forEach((_, team) => {
     sprites.push([`town${team}`, townCenter(team)])
-    for (const who of ANIMATED) for (const view of VIEWS) for (let i = 0; i < SHEET_CELLS; i++) {
-      sprites.push([`${who}${team}-${view}${i}`, sheetCell(artImage(scene, `${who}-${view}`), i, team)])
-    }
-    for (const [name, knees] of STILL_PEOPLE) for (let i = 0; i < WALK_FRAMES; i++) {
-      sprites.push([`${name}${team}-${i}`, stillPerson(artImage(scene, name), team, i, knees)])
+    for (const look of LOOKS) for (const action of ACTIONS) {
+      const sheet = unitSheet(artImage(scene, `${look}-${action}`), team)
+      for (let view = 0; view < VIEWS; view++) for (let pose = 0; pose < POSES; pose++) {
+        sprites.push([unitFrame(look, team, action, view, pose), unitPose(sheet, view, pose)])
+      }
     }
   })
 
-  for (const name of ['gold-mine', 'stone-mine'] as const) {
+  for (const name of Object.keys(ART)) {
     const image = artImage(scene, name)
     sprites.push([name, drawing(image.width, image.height, context => context.drawImage(image, 0, 0))])
   }
@@ -507,10 +498,12 @@ export function createSprites(scene: Phaser.Scene) {
     }
     if (y + p.h > SHEET_SIZE) throw new Error('Planche de sprites trop petite : augmenter SHEET_SIZE')
     p.drawTo(texture.context, x, y)
-    texture.add(name, 0, x, y, p.w, p.h)
+    const frame = texture.add(name, 0, x, y, p.w, p.h)!
+    if (p.trim) frame.setTrim(p.trim.w, p.trim.h, p.trim.x, p.trim.y, p.w, p.h)
     x += p.w + 2
     shelf = Math.max(shelf, p.h)
   }
+  if (import.meta.env.DEV) console.info(`Sprites : ${sprites.length} images, ${y + shelf} px sur ${SHEET_SIZE}`)
   texture.refresh()
 
   const frames = Array.from({ length: FALL_FRAMES }, (_, i) => ({ key: SHEET, frame: `waterfall${i}` }))

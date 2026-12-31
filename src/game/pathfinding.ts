@@ -24,6 +24,9 @@ export class Pathfinder {
   private stamp = 0
   private heap: number[] = []
 
+  /** Augmente quand la carte change, pour savoir quand redessiner. */
+  version = 0
+
   constructor(map: GameMap) {
     this.map = map
     this.refresh()
@@ -55,6 +58,28 @@ export class Pathfinder {
         if (k < COUNT - SIZE) visit(k + SIZE)
       }
     }
+  }
+
+  /** Libère une case (arbre coupé, mine vide) sans tout recalculer. */
+  openTile({ x, y }: Point) {
+    const k = y * SIZE + x
+    if (this.open[k] || !isWalkable(this.map, x, y)) return
+    this.open[k] = 1
+    this.version++
+    const around = new Set<number>()
+    for (const [dx, dy] of NEIGHBOURS) {
+      if ((!dx || !dy) && this.isOpen(x + dx, y + dy)) around.add(this.region[k + dy * SIZE + dx])
+    }
+    // Case encore entourée d'obstacles : une zone à elle seule
+    const [label = COUNT + k, ...others] = around
+    this.region[k] = label
+    // La case relie des zones jusque-là séparées : elles n'en font plus qu'une
+    if (others.length) for (let i = 0; i < COUNT; i++) if (others.includes(this.region[i])) this.region[i] = label
+  }
+
+  /** Vrai si on peut aller à pied de `from` à cette case. */
+  canReach(from: Point, tile: Point) {
+    return this.isOpen(tile.x, tile.y) && this.region[tileIndex(from)] === this.region[tileIndex(tile)]
   }
 
   isOpen(x: number, y: number) {

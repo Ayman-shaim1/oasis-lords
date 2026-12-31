@@ -54,6 +54,32 @@ canvas {
   cursor: default;
 }
 
+.resources {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 22px;
+  padding: 5px 18px;
+  border: 2px solid #2b1c10;
+  background: #6b4526;
+  font-size: 16px;
+  cursor: default;
+}
+
+.resources span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 68px;
+}
+
+.resources img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
 .zoom-buttons {
   right: 16px;
   bottom: 16px;

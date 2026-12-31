@@ -40,6 +40,7 @@ export class GameScene extends Phaser.Scene {
 
     createSprites(this)
     this.scenery = new Scenery(this, this.map)
+    this.world.onSourceGone = source => this.scenery.remove(source)
     this.drawLandmarks()
     this.drawBorder()
     this.views = new UnitViews(this, this.world)

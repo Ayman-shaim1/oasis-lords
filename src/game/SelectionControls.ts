@@ -79,16 +79,25 @@ export class SelectionControls {
     if (!this.selected.size || !inMap(target)) return
     const units = [...this.selected]
     const resource = this.resourceAt(point)
-    const arrivals = resource ? this.world.sendToWork(units, resource) : this.world.moveUnits(units, target)
+    // Clic sur son centre-ville : ceux qui portent quelque chose vont le déposer
+    const loaded = !resource && this.views.isOnBuilding(point.x, point.y, PLAYER)
+      ? units.filter(u => u.carrying?.amount) : []
+    if (loaded.length) {
+      this.world.deliver(loaded)
+      this.showMarker(target)
+      return
+    }
+    const arrivals = resource ? this.world.gather(units, resource) : this.world.moveUnits(units, target)
     if (arrivals.length) this.showMarker(arrivals[0])
   }
 
-  /** Case de la ressource dessinée sous ce point : le dessin monte au-dessus de sa case. */
+  /** Ressource dessinée sous ce point : le dessin monte au-dessus de sa case. */
   private resourceAt(point: Phaser.Math.Vector2) {
     for (let below = 0; below <= RESOURCE_HEIGHT; below += 8) {
       const t = toTile(point.x, point.y + below)
       const x = Math.floor(t.x), y = Math.floor(t.y)
-      if (this.world.isResource(x, y)) return { x, y }
+      const source = this.world.sourceAt(x, y)
+      if (source) return source
     }
     return null
   }
