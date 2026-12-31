@@ -111,6 +111,12 @@ canvas {
   background: #4f7a2c;
 }
 
+.commands .row {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
 .commands img {
   width: 24px;
   height: 24px;

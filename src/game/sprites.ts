@@ -234,6 +234,35 @@ function lily(random: Random, variant: number) {
   return p
 }
 
+const FARM_W = 96, FARM_TOP = 10 // 3 x 3 cases, plus la hauteur des épis
+
+/** Champ : terre nue, labour, pousses, puis blé mûr. */
+function farm(stage: number) {
+  const p = new Pixels(FARM_W, FARM_W / 2 + FARM_TOP), random = createRandom(700)
+  // (u, v) : position dans le champ, de 0 à 3 cases
+  const at = (u: number, v: number) => [FARM_W / 2 + (u - v) * 16, FARM_TOP + (u + v) * 8]
+  for (let y = FARM_TOP; y < p.h; y++) for (let x = 0; x < FARM_W; x++) {
+    const a = (x + 0.5 - FARM_W / 2) / 16, b = (y + 0.5 - FARM_TOP) / 8
+    const u = (a + b) / 2, v = (b - a) / 2, edge = Math.min(u, v, 3 - u, 3 - v)
+    if (edge < 0) continue
+    const furrow = stage > 0 && (v * 4) % 1 < 0.45
+    p.set(x, y, edge < 0.09 ? 0x5a3a22 : furrow ? 0x6d4527 : random() < 0.12 ? 0xa06f42 : 0x8b5b34)
+  }
+  if (stage < 2) return p
+  const ripe = stage === 3
+  const plants: number[][] = []
+  for (let v = 0.24; v < 2.85; v += 0.25) for (let u = 0.2; u < 2.85; u += 0.1) {
+    const [x, y] = at(u + (random() - 0.5) * 0.06, v)
+    plants.push([Math.round(x), Math.round(y), ripe ? 5 + Math.floor(random() * 3) : 2 + Math.floor(random() * 2)])
+  }
+  for (const [x, y, height] of plants.sort((a, b) => a[1] - b[1])) for (let k = 0; k < height; k++) {
+    const color = !ripe ? [0x3f7a2a, 0x69a838, 0x8fca48][k]
+      : k > height - 3 ? (random() < 0.5 ? 0xffe27a : 0xf0bf3c) : k > 1 ? 0xd09a2e : 0x8f6a22
+    p.set(x, y - k, color)
+  }
+  return p
+}
+
 function bridge() {
   const p = new Pixels(108, 48)
   const arch = (x: number) => Math.round(Math.sin((x / 107) * Math.PI) * 6)
@@ -372,10 +401,10 @@ const ART = { 'gold-mine': goldMine, 'stone-mine': stoneMine, stump }
 export const BUILD_STAGES = 4
 
 // Personnages : une planche par activité, une ligne par vue, quatre poses par
-// ligne. Le dossier contient aussi farm, water... : les ajouter ici
+// ligne. Le dossier contient aussi water et carry_water : les ajouter ici
 // suffit pour s'en servir.
 export const LOOKS = ['male', 'female'] as const
-export const ACTIONS = ['idle', 'walk', 'chop', 'mine', 'build', 'carry_wood', 'carry_stone', 'carry_gold'] as const
+export const ACTIONS = ['idle', 'walk', 'chop', 'mine', 'farm', 'build', 'carry_wood', 'carry_stone', 'carry_gold', 'carry_wheat'] as const
 export type Look = typeof LOOKS[number]
 export type Action = typeof ACTIONS[number]
 export const POSES = 4
@@ -473,6 +502,7 @@ export function createSprites(scene: Phaser.Scene) {
       sprites.push([`${kind}${i}`, painters[kind](createRandom(100 + i * 37), i)])
     }
   }
+  for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`farm-${i}`, farm(i)])
   for (let i = 0; i < FALL_FRAMES; i++) sprites.push([`waterfall${i}`, waterfall(i)])
 
   TEAMS.forEach((_, team) => {

@@ -1,7 +1,7 @@
 import type * as Phaser from 'phaser'
 import { toWorld } from './iso'
 import { ART_SCALE, FOOT, POSES, SHEET, unitFrame, type Action } from './sprites'
-import { isBuilding, isWorking, type Unit, type World } from './World'
+import { isBuilding, isWorking, type Resource, type Unit, type World } from './World'
 
 const STEPS_PER_TILE = 2.8 // images de marche par case parcourue
 // Au repos : respiration, et un clignement des yeux de temps en temps
@@ -10,6 +10,11 @@ const REST_MS = 280
 // Un coup d'outil : durée (ms) de chaque image, lente à lever, rapide à frapper
 const HIT_MS = [300, 90, 260, 170]
 const HIT_TOTAL = HIT_MS.reduce((a, b) => a + b)
+
+const WORK: Record<Resource, Action> = { wood: 'chop', gold: 'mine', stone: 'mine', food: 'farm' }
+const CARRY: Record<Resource, Action> = {
+  wood: 'carry_wood', gold: 'carry_gold', stone: 'carry_stone', food: 'carry_wheat',
+}
 
 /** Vue à dessiner selon la direction à l'écran, par secteurs de 45 degrés. */
 function viewOf({ facing }: Unit) {
@@ -47,12 +52,12 @@ export class UnitViews {
   private frameOf(u: Unit) {
     const now = this.scene.time.now, view = viewOf(u)
     const frame = (action: Action, pose: number) => unitFrame(u.look, u.team, action, view, pose)
-    if (isWorking(u)) return frame(u.job!.source.kind === 'wood' ? 'chop' : 'mine', hitPose(now + u.id * 170))
+    if (isWorking(u)) return frame(WORK[u.job!.source.kind], hitPose(now + u.id * 170))
     if (isBuilding(u)) return frame('build', hitPose(now + u.id * 170))
     const walking = u.path.length > 0
     const step = Math.floor(u.walked * STEPS_PER_TILE + u.id * 1.3) % POSES
     // Chargé, à l'arrêt : la pose 1, jambes jointes
-    if (u.carrying?.amount) return frame(`carry_${u.carrying.kind}`, walking ? step : 1)
+    if (u.carrying?.amount) return frame(CARRY[u.carrying.kind], walking ? step : 1)
     return walking ? frame('walk', step) : frame('idle', REST[(Math.floor(now / REST_MS) + u.id * 4) % REST.length])
   }
 

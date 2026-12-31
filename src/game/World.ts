@@ -1,5 +1,5 @@
 import {
-  BRIDGE, GOLD, HOUSE, MAP_SIZE, mineTiles, NOTHING, PALM, STONE, TOWN_CENTER, TREE, type GameMap, type Point,
+  BRIDGE, FARM, GOLD, HOUSE, MAP_SIZE, mineTiles, NOTHING, PALM, STONE, TOWN_CENTER, TREE, type GameMap, type Point,
 } from './map'
 import { Pathfinder, tileIndex } from './pathfinding'
 import type { Look } from './sprites'
@@ -14,24 +14,28 @@ const TOWN_CENTER_HALF = 2 // le centre-ville occupe 4 x 4 cases
 
 // Récolte
 export const CARRY_MAX = 10
-const GATHER_PER_SECOND = 0.8
+const GATHER_PER_SECOND: Record<Resource, number> = { wood: 0.8, gold: 0.8, stone: 0.8, food: 0.6 }
 const SEARCH_RADIUS = 20 // cases : recherche d'un autre arbre ou d'une autre mine
-const AMOUNTS: Record<Resource, number> = { wood: 100, gold: 800, stone: 350 }
+const AMOUNTS: Record<Resource, number> = {
+  wood: 100, gold: 800, stone: 350, food: Infinity, // un champ ne s'épuise pas
+}
 
 // Construction et population
-export const HOUSE_COST = 30 // bois
-export const VILLAGER_COST = 50 // or
+export type BuildKind = 'house' | 'farm'
+export const BUILD_COST: Record<BuildKind, number> = { house: 30, farm: 60 } // bois
+// Moitié du côté : une maison occupe 2 x 2 cases, un champ 3 x 3
+export const BUILD_HALF: Record<BuildKind, number> = { house: 1, farm: 1.5 }
+export const VILLAGER_COST = 50 // nourriture
 export const TRAIN_QUEUE = 5
-const HOUSE_HALF = 1 // une maison occupe 2 x 2 cases
 const BUILD_SECONDS = 20 // pour un seul bâtisseur
 const TRAIN_SECONDS = 12
 const ROOM_PER_BUILDING = 5
-const START_STOCK: Stock = { wood: 100, gold: 100, stone: 0 }
+const START_STOCK: Stock = { food: 100, wood: 150, gold: 100, stone: 0 }
 
-export type Resource = 'wood' | 'gold' | 'stone'
+export type Resource = 'food' | 'wood' | 'gold' | 'stone'
 export type Stock = Readonly<Record<Resource, number>>
 
-/** Un arbre (une case) ou une mine (quatre cases) ; la dernière case porte le dessin. */
+/** Un arbre (une case), une mine (quatre cases) ou un champ ; la dernière case porte le dessin. */
 export interface Source { kind: Resource; left: number; tiles: Point[] }
 
 /** Travail en cours : la ressource, et la case d'où l'unité la récolte. */
@@ -60,10 +64,10 @@ export interface Unit {
   progress: number
 }
 
-/** (x, y) est le coin commun aux cases du milieu ; `half` la moitié du côté. */
+/** (x, y) est le centre, en cases ; `half` la moitié du côté. */
 export interface Building {
   id: number
-  kind: 'town' | 'house'
+  kind: 'town' | BuildKind
   team: Team
   x: number
   y: number
@@ -92,6 +96,7 @@ export class World {
   /** Appelé quand un arbre ou une mine est épuisé. */
   onSourceGone: (source: Source) => void = () => {}
   private sources = new Map<number, Source>()
+  private farms = new Map<Source, Team>()
   /** Appelé quand un bâtiment occupe de nouvelles cases. */
   onBuilt: (tiles: Point[]) => void = () => {}
   private stocks: Stock[] = [START_STOCK, START_STOCK]
@@ -145,33 +150,40 @@ export class World {
     this.status = {
       stock: this.stocks[PLAYER],
       population: this.units.filter(u => u.team === PLAYER).length,
-      room: this.buildings.filter(b => b.team === PLAYER && b.progress >= 1).length * ROOM_PER_BUILDING,
+      room: this.roomOf(PLAYER),
     }
     this.listeners.forEach(listener => listener())
   }
 
-  /** Vrai si une maison peut occuper les 2 x 2 cases autour de ce coin. */
-  canBuildAt(at: Point) {
-    const tiles = square(at, HOUSE_HALF)
-    if (!tiles.every(t => this.paths.isOpen(t.x, t.y) && this.map.terrain[t.y][t.x] !== BRIDGE)) return false
+  /** Nombre de villageois que cette équipe peut loger. */
+  private roomOf(team: Team) {
+    return this.buildings.filter(b => b.team === team && b.kind !== 'farm' && b.progress >= 1).length * ROOM_PER_BUILDING
+  }
+
+  /** Vrai si on peut bâtir ici ; `at` est le centre du bâtiment. */
+  canBuildAt(kind: BuildKind, at: Point) {
+    const half = BUILD_HALF[kind], tiles = square(at, half)
+    if (!tiles.every(t => this.paths.isOpen(t.x, t.y) && this.map.terrain[t.y][t.x] !== BRIDGE
+      && this.map.objects[t.y][t.x] === NOTHING)) return false
+    if (kind === 'farm') return true // on marche dedans : il ne gêne personne
     // Toujours un passage entre deux bâtiments : personne ne peut être enfermé
-    if (square(at, HOUSE_HALF + 1).some(t => [HOUSE, TOWN_CENTER].includes(this.map.objects[t.y]?.[t.x]))) return false
+    if (square(at, half + 1).some(t => [HOUSE, TOWN_CENTER].includes(this.map.objects[t.y]?.[t.x]))) return false
     const footprint = new Set(tiles.map(tileIndex))
     return !this.units.some(u => footprint.has(tileIndex(u)))
   }
 
-  /** Pose le chantier d'une maison et y envoie les bâtisseurs. */
-  buildHouse(at: Point, builders: Unit[], team: Team = PLAYER) {
-    if (this.stocks[team].wood < HOUSE_COST || !this.canBuildAt(at)) return null
-    const tiles = square(at, HOUSE_HALF)
-    for (const t of tiles) this.map.objects[t.y][t.x] = HOUSE
-    this.paths.refresh()
-    const house = this.addBuilding('house', at, team, HOUSE_HALF, 0)
-    this.addStock(team, 'wood', -HOUSE_COST)
+  /** Pose un chantier et y envoie les bâtisseurs. */
+  build(kind: BuildKind, at: Point, builders: Unit[], team: Team = PLAYER) {
+    if (this.stocks[team].wood < BUILD_COST[kind] || !this.canBuildAt(kind, at)) return null
+    const half = BUILD_HALF[kind], tiles = square(at, half)
+    for (const t of tiles) this.map.objects[t.y][t.x] = kind === 'farm' ? FARM : HOUSE
+    if (kind !== 'farm') this.paths.refresh()
+    const building = this.addBuilding(kind, at, team, half, 0)
+    this.addStock(team, 'wood', -BUILD_COST[kind])
     this.onBuilt(tiles)
-    this.sendToSite(builders, house)
-    this.repath(builders)
-    return house
+    this.sendToSite(builders, building)
+    if (kind !== 'farm') this.repath(builders)
+    return building
   }
 
   /** Envoie des unités travailler sur un chantier. */
@@ -215,16 +227,15 @@ export class World {
   /** Raison pour laquelle on ne peut pas former de villageois, ou null. */
   trainProblem(team: Team = PLAYER) {
     const town = this.buildings.find(b => b.team === team && b.kind === 'town')!
-    const room = this.buildings.filter(b => b.team === team && b.progress >= 1).length * ROOM_PER_BUILDING
-    if (this.units.filter(u => u.team === team).length + town.queue >= room) return 'Plus de place : construis une maison.'
-    if (this.stocks[team].gold < VILLAGER_COST) return "Il manque de l'or : envoie des villageois à la mine."
+    if (this.units.filter(u => u.team === team).length + town.queue >= this.roomOf(team)) return 'Plus de place : construis une maison.'
+    if (this.stocks[team].food < VILLAGER_COST) return 'Il manque de la nourriture : cultive un champ de blé.'
     return town.queue >= TRAIN_QUEUE ? 'File pleine.' : null
   }
 
   train(town: Building) {
     if (town.kind !== 'town' || this.trainProblem(town.team)) return
     town.queue++
-    this.addStock(town.team, 'gold', -VILLAGER_COST)
+    this.addStock(town.team, 'food', -VILLAGER_COST)
   }
 
   private updateTraining(town: Building, seconds: number) {
@@ -243,7 +254,7 @@ export class World {
   /** Arbre ou mine de cette case, s'il y en a un. */
   sourceAt(x: number, y: number): Source | null {
     const object = this.map.objects[y]?.[x]
-    if (object === GOLD || object === STONE) return this.sources.get(tileIndex({ x, y })) ?? null
+    if (object === GOLD || object === STONE || object === FARM) return this.sources.get(tileIndex({ x, y })) ?? null
     if (object !== TREE && object !== PALM) return null
     // Des dizaines de milliers d'arbres : créés seulement quand on s'en sert
     const key = tileIndex({ x, y })
@@ -254,16 +265,20 @@ export class World {
 
   /** Envoie des unités récolter ; renvoie leurs places de travail. */
   gather(units: Unit[], source: Source) {
-    const spots: Point[] = []
+    const spots: Point[] = [], left: Unit[] = []
     for (const u of units) {
       this.stop(u)
-      if (!this.startJob(u, source.kind, source.tiles[0], MAP_SIZE)) continue
+      if (!this.startJob(u, source.kind, source.tiles[0], source.kind === 'food' ? SEARCH_RADIUS : MAP_SIZE)) {
+        left.push(u)
+        continue
+      }
       // Un seul type de ressource à la fois
       if (u.carrying?.kind !== source.kind) u.carrying = null
       const { spot } = u.job!
       spots.push({ x: spot.x + 0.5, y: spot.y + 0.5 })
     }
-    return spots
+    // Plus de place : attendre à côté
+    return left.length ? [...spots, ...this.moveUnits(left, source.tiles[0])] : spots
   }
 
   /** Envoie des unités déposer ce qu'elles portent ; elles reprennent ensuite leur travail. */
@@ -306,7 +321,9 @@ export class World {
         const source = this.sourceAt(x, y)
         if (!source || source.kind !== kind || tried.has(source)) continue
         tried.add(source)
-        for (const spot of this.spotsAround(source.tiles)) {
+        // Un seul paysan par champ, et chacun chez soi
+        if (kind === 'food' && !this.isFarmFree(source, u)) continue
+        for (const spot of kind === 'food' ? source.tiles : this.spotsAround(source.tiles)) {
           const distance = Math.hypot(spot.x + 0.5 - u.x, spot.y + 0.5 - u.y)
           if (distance >= bestDistance || taken.has(tileIndex(spot)) || !this.paths.canReach(u, spot)) continue
           best = { source, spot }
@@ -320,6 +337,10 @@ export class World {
     }
     u.job = null
     return false
+  }
+
+  private isFarmFree(source: Source, u: Unit) {
+    return this.farms.get(source) === u.team && !this.units.some(other => other !== u && other.job?.source === source)
   }
 
   /** Cases libres qui touchent un groupe de cases. */
@@ -345,6 +366,11 @@ export class World {
       u.delivering = false
       if (u.carrying) this.addStock(u.team, u.carrying.kind, u.carrying.amount)
       u.carrying = null
+      // Le paysan change de place dans son champ à chaque retour
+      if (u.job?.source.kind === 'food') {
+        const { tiles } = u.job.source
+        u.job.spot = tiles[Math.floor(u.walked * 7) % tiles.length]
+      }
       if (u.job && !(u.job.source.left > 0 && this.walkTo(u, u.job.spot))) this.findNext(u, u.job.source)
       return
     }
@@ -358,8 +384,8 @@ export class World {
       this.findNext(u, source)
       return
     }
-    this.face(u, source.tiles)
-    u.progress += GATHER_PER_SECOND * seconds
+    if (source.kind !== 'food') this.face(u, source.tiles)
+    u.progress += GATHER_PER_SECOND[source.kind] * seconds
     u.carrying ??= { kind: source.kind, amount: 0 }
     while (u.progress >= 1 && u.carrying.amount < CARRY_MAX && source.left > 0) {
       u.progress--
@@ -378,15 +404,25 @@ export class World {
     if (!this.startJob(u, old.kind, old.tiles[0], SEARCH_RADIUS) && u.carrying?.amount) this.goDeliver(u)
   }
 
+  private finish(building: Building) {
+    if (building.kind === 'farm') {
+      const source: Source = { kind: 'food', left: AMOUNTS.food, tiles: square(building, building.half) }
+      this.farms.set(source, building.team)
+      for (const tile of source.tiles) this.sources.set(tileIndex(tile), source)
+    }
+    this.changed()
+  }
+
   private buildSite(u: Unit, building: Building, seconds: number) {
     if (building.progress < 1) {
       this.face(u, square(building, building.half))
       building.progress = Math.min(1, building.progress + seconds / BUILD_SECONDS)
-      if (building.progress >= 1) this.changed()
+      if (building.progress >= 1) this.finish(building)
       return
     }
-    // Terminé : aider au chantier voisin, sinon attendre les ordres
+    // Terminé : cultiver son champ, aider au chantier voisin, sinon attendre les ordres
     u.site = null
+    if (building.kind === 'farm' && this.startJob(u, 'food', { x: Math.floor(building.x), y: Math.floor(building.y) }, 0)) return
     const next = this.buildings
       .filter(b => b.team === u.team && b.progress < 1 && Math.hypot(b.x - u.x, b.y - u.y) < SEARCH_RADIUS)
       .sort((a, b) => Math.hypot(a.x - u.x, a.y - u.y) - Math.hypot(b.x - u.x, b.y - u.y))[0]

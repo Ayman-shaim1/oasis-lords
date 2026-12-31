@@ -7,7 +7,7 @@ import { CARRY_MAX, isBuilding, isWorking } from './World'
 const LAYER_DEPTH = 1_000_000
 // Dans l'ordre des constantes de map.ts
 const GROUND_NAMES = ['herbe', 'sable', 'eau', 'chemin', 'pont']
-const OBJECT_NAMES = ['', 'arbre', 'palmier', 'rocher', 'montagne', 'falaise', 'or', 'centre-ville', 'pierre', 'maison']
+const OBJECT_NAMES = ['', 'arbre', 'palmier', 'rocher', 'montagne', 'falaise', 'or', 'centre-ville', 'pierre', 'maison', 'champ']
 
 export type LayerName = 'grid' | 'blocked' | 'starts' | 'paths'
 

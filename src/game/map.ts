@@ -23,6 +23,7 @@ export const GOLD = 6
 export const TOWN_CENTER = 7 // posé par World
 export const STONE = 8
 export const HOUSE = 9 // posé par World
+export const FARM = 10 // posé par World ; on peut marcher dedans
 
 // Décor sans effet sur les déplacements
 export const BUSH = 1
@@ -98,7 +99,7 @@ const emptyGrid = () =>
 
 export function isWalkable(map: GameMap, x: number, y: number) {
   return x >= 0 && y >= 0 && x < MAP_SIZE && y < MAP_SIZE
-    && map.terrain[y][x] !== WATER && map.objects[y][x] === NOTHING
+    && map.terrain[y][x] !== WATER && (map.objects[y][x] === NOTHING || map.objects[y][x] === FARM)
 }
 
 /** Bruit doux entre -1 et 1. */
