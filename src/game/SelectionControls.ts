@@ -1,37 +1,51 @@
 import * as Phaser from 'phaser'
 import { toTile, toWorld } from './iso'
 import type { UnitViews } from './UnitViews'
-import { inMap, PLAYER, type Unit, type World } from './World'
+import type { BuildingViews } from './BuildingViews'
+import { HOUSE_COST, inMap, PLAYER, type Building, type Unit, type World } from './World'
 
 const DRAG_START = 10 // pixels écran avant de tracer un rectangle
 const TOP = 900_000
 const RESOURCE_HEIGHT = 32 // pixels
 
+/** Ce que l'interface affiche de la sélection. */
+interface SelectionState { units: number; building: Building | null; placing: boolean }
+
 /**
  * Clic gauche : choisir une unité, tracer un rectangle, ou déplacer la
  * sélection si on clique sur le sol. Clic droit : déplacer. Échap : désélectionner.
+ * B : bâtir une maison. V : former un villageois au centre-ville choisi.
  */
 export class SelectionControls {
   readonly selected = new Set<Unit>()
+  building: Building | null = null
+  private placing = false
+  private state: SelectionState = { units: 0, building: null, placing: false }
+  private listeners = new Set<() => void>()
   private scene: Phaser.Scene
   private world: World
   private views: UnitViews
+  private buildings: BuildingViews
   private box: Phaser.GameObjects.Graphics
   /** Départ du rectangle, en pixels du monde : il suit la carte si elle défile. */
   private from: Phaser.Math.Vector2 | null = null
   private dragging = false
 
-  constructor(scene: Phaser.Scene, world: World, views: UnitViews) {
+  constructor(scene: Phaser.Scene, world: World, views: UnitViews, buildings: BuildingViews) {
     this.scene = scene
     this.world = world
     this.views = views
+    this.buildings = buildings
     this.box = scene.add.graphics().setDepth(TOP)
     scene.input.mouse?.disableContextMenu()
 
     scene.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
       // Sur Mac, Ctrl + clic équivaut au clic droit
       const order = p.button === 2 || (p.button === 0 && p.event.ctrlKey)
-      if (order) this.order(this.worldPoint(p))
+      if (this.placing) {
+        if (order) this.stopPlacing()
+        else if (p.button === 0) this.build(p)
+      } else if (order) this.order(this.worldPoint(p))
       else if (p.button === 0) {
         this.from = this.worldPoint(p)
         this.dragging = false
@@ -42,7 +56,55 @@ export class SelectionControls {
     }
     scene.input.on('pointerup', release)
     scene.input.on('pointerupoutside', release)
-    scene.input.keyboard!.on('keydown-ESC', () => this.selected.clear())
+    const keyboard = scene.input.keyboard!
+    keyboard.on('keydown-ESC', () => {
+      if (this.placing) this.stopPlacing()
+      else this.select([])
+    })
+    keyboard.on('keydown-B', this.startPlacing)
+    keyboard.on('keydown-V', () => { if (this.building) world.train(this.building) })
+  }
+
+  // Fonctions fléchées : passées telles quelles à React
+  getState = () => this.state
+  onChange = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private changed() {
+    this.state = { units: this.selected.size, building: this.building, placing: this.placing }
+    this.listeners.forEach(listener => listener())
+  }
+
+  private select(units: Unit[], building: Building | null = null) {
+    this.selected.clear()
+    units.forEach(u => this.selected.add(u))
+    this.building = building
+    this.changed()
+  }
+
+  /** Choisir l'emplacement d'une maison pour les villageois sélectionnés. */
+  startPlacing = () => {
+    if (!this.selected.size || this.world.getStatus().stock.wood < HOUSE_COST) return
+    this.placing = true
+    this.changed()
+  }
+
+  private stopPlacing() {
+    this.placing = false
+    this.buildings.showGhost(null)
+    this.changed()
+  }
+
+  /** Coin de case le plus proche du curseur : centre de la future maison. */
+  private cornerAt(p: Phaser.Input.Pointer) {
+    const point = this.worldPoint(p), tile = toTile(point.x, point.y)
+    return { x: Math.round(tile.x), y: Math.round(tile.y) }
+  }
+
+  private build(p: Phaser.Input.Pointer) {
+    if (this.world.buildHouse(this.cornerAt(p), [...this.selected])) this.stopPlacing()
   }
 
   private worldPoint(p: Phaser.Input.Pointer) {
@@ -63,25 +125,39 @@ export class SelectionControls {
     const units = this.dragging ? this.views.unitsIn(area, PLAYER) : one ? [one] : []
     // Maj : ajouter à la sélection, ou retirer une unité déjà choisie
     const add = (p.event as MouseEvent).shiftKey
+    const building = this.dragging || one ? null : this.buildings.buildingAt(point.x, point.y, PLAYER)
+    const useful = building && (building.progress < 1 ? this.selected.size > 0 : this.loadedUnits().length > 0)
     // Clic simple sur le sol : la sélection s'y rend (pratique au pavé tactile)
     const moving = !this.dragging && !one
-    if (moving && !add) this.order(point)
-    else if (!add) this.selected.clear()
+    if (building && !useful) this.select([], building)
+    else if (moving && !add) this.order(point)
+    else if (!add) this.select([])
     if (add && !this.dragging && one && this.selected.has(one)) this.selected.delete(one)
     else units.forEach(u => this.selected.add(u))
+    if (units.length) this.building = null
+    this.changed()
     this.from = null
     this.dragging = false
     this.box.clear()
+  }
+
+  private loadedUnits() {
+    return [...this.selected].filter(u => u.carrying?.amount)
   }
 
   private order(point: Phaser.Math.Vector2) {
     const target = toTile(point.x, point.y)
     if (!this.selected.size || !inMap(target)) return
     const units = [...this.selected]
-    const resource = this.resourceAt(point)
+    const resource = this.buildings.buildingAt(point.x, point.y, PLAYER) ? null : this.resourceAt(point)
+    const building = this.buildings.buildingAt(point.x, point.y, PLAYER)
+    if (building && building.progress < 1) {
+      this.world.sendToSite(units, building)
+      this.showMarker(target)
+      return
+    }
     // Clic sur son centre-ville : ceux qui portent quelque chose vont le déposer
-    const loaded = !resource && this.views.isOnBuilding(point.x, point.y, PLAYER)
-      ? units.filter(u => u.carrying?.amount) : []
+    const loaded = building?.kind === 'town' ? this.loadedUnits() : []
     if (loaded.length) {
       this.world.deliver(loaded)
       this.showMarker(target)
@@ -118,6 +194,10 @@ export class SelectionControls {
   }
 
   update() {
+    if (this.placing) {
+      const at = this.cornerAt(this.scene.input.activePointer)
+      this.buildings.showGhost(at, this.world.canBuildAt(at))
+    }
     if (!this.from) return
     const p = this.scene.input.activePointer
     const { zoom } = this.scene.cameras.main

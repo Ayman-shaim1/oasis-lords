@@ -3,10 +3,9 @@ import { createGroundPainter } from './ground'
 import { TILE_H, TILE_W, toTile, toWorld, WORLD_H, WORLD_W } from './iso'
 import {
   BOULDER, BUSH, CLIFF, CRAG, FLOWERS, GOLD, LILY, MAP_SIZE, PALM, REEDS, SPECIES,
-  tileHash, TREE, type GameMap,
+  tileHash, TREE, type GameMap, type Point,
 } from './map'
 import { ART_SCALE, SHEET, VARIANTS, type SpriteKind } from './sprites'
-import type { Source } from './World'
 
 const CHUNK = 400 // taille d'un morceau de carte, en pixels
 const MARGIN = 72 // les sprites débordent de leur morceau
@@ -79,15 +78,14 @@ export class Scenery {
     })
   }
 
-  /** Enlève un arbre (il laisse une souche) ou une mine de l'écran. */
-  remove({ kind, tiles }: Source) {
-    const { x, y } = tiles[tiles.length - 1]
+  /** Enlève le dessin posé sur une case ; un arbre coupé laisse une souche. */
+  remove({ x, y }: Point, stump = false) {
     const tile = y * MAP_SIZE + x
     const id = this.sprites.findIndex(chunk => chunk.some(s => s.tile === tile))
     if (id < 0) return
     const chunk = this.sprites[id], i = chunk.findIndex(s => s.tile === tile)
     const old = chunk[i]
-    if (kind === 'wood') chunk[i] = { ...old, frame: 'stump', shadow: 0 }
+    if (stump) chunk[i] = { ...old, frame: 'stump', shadow: 0 }
     else chunk.splice(i, 1)
 
     for (const image of this.shown.get(id) ?? []) this.pool.push(image.setVisible(false))

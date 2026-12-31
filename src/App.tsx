@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { CommandPanel } from './components/CommandPanel'
 import { FullscreenButton } from './components/FullscreenButton'
 import { GameView } from './components/GameView'
 import { ResourceBar } from './components/ResourceBar'
@@ -16,6 +17,7 @@ export function App() {
       <GameView onScene={setScene} />
       {!scene && <p className="ui loading">Création de la carte…</p>}
       {scene && <ResourceBar scene={scene} />}
+      {scene && <CommandPanel scene={scene} />}
       {scene && <ZoomButtons scene={scene} />}
       {scene && <FullscreenButton />}
       {scene && DebugPanel && (

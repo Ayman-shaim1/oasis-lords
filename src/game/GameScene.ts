@@ -1,4 +1,5 @@
 import * as Phaser from 'phaser'
+import { BuildingViews } from './BuildingViews'
 import { CameraControls } from './CameraControls'
 import { toWorld } from './iso'
 import { generateMap, MAP_SIZE, type GameMap } from './map'
@@ -17,6 +18,7 @@ export class GameScene extends Phaser.Scene {
   camera!: CameraControls
   selection!: SelectionControls
   private views!: UnitViews
+  private buildings!: BuildingViews
   private onReady: (scene: GameScene) => void
 
   constructor(onReady: (scene: GameScene) => void) {
@@ -40,12 +42,15 @@ export class GameScene extends Phaser.Scene {
 
     createSprites(this)
     this.scenery = new Scenery(this, this.map)
-    this.world.onSourceGone = source => this.scenery.remove(source)
+    // La dernière case d'une ressource porte son dessin
+    this.world.onSourceGone = ({ kind, tiles }) => this.scenery.remove(tiles[tiles.length - 1], kind === 'wood')
+    this.world.onBuilt = tiles => tiles.forEach(tile => this.scenery.remove(tile))
     this.drawLandmarks()
     this.drawBorder()
     this.views = new UnitViews(this, this.world)
+    this.buildings = new BuildingViews(this, this.world)
     this.camera = new CameraControls(this)
-    this.selection = new SelectionControls(this, this.world, this.views)
+    this.selection = new SelectionControls(this, this.world, this.views, this.buildings)
     this.goHome()
     this.input.keyboard!.on('keydown-H', () => this.goHome())
 
@@ -84,5 +89,6 @@ export class GameScene extends Phaser.Scene {
     this.world.update(Math.min(delta / 1000, MAX_STEP))
     this.selection.update()
     this.views.update(this.selection.selected)
+    this.buildings.update(this.selection.building)
   }
 }

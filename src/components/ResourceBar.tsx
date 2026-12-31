@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import gold from '../assets/sprites/icon-gold.png'
 import stone from '../assets/sprites/icon-stone.png'
+import villager from '../assets/sprites/icon-villager.png'
 import wood from '../assets/sprites/icon-wood.png'
 import type { GameScene } from '../game/GameScene'
 import type { Resource } from '../game/World'
@@ -11,7 +12,7 @@ const RESOURCES: [Resource, string, string][] = [['wood', 'Bois', wood], ['gold'
 /** Réserves du joueur, en haut de l'écran. */
 export function ResourceBar({ scene }: { scene: GameScene }) {
   const { world } = scene
-  const stock = useSyncExternalStore(world.onStockChange, world.getStock)
+  const { stock, population, room } = useSyncExternalStore(world.onChange, world.getStatus)
 
   return (
     <Overlay className="resources">
@@ -21,6 +22,10 @@ export function ResourceBar({ scene }: { scene: GameScene }) {
           {stock[kind]}
         </span>
       ))}
+      <span title="Population : villageois / places">
+        <img src={villager} alt="Population" />
+        {population}/{room}
+      </span>
     </Overlay>
   )
 }

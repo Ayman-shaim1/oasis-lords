@@ -1,4 +1,5 @@
 import type * as Phaser from 'phaser'
+import construction from '../assets/sprites/construction.png'
 import goldMine from '../assets/sprites/gold-mine.png'
 import stoneMine from '../assets/sprites/stone-mine.png'
 import stump from '../assets/sprites/stump.png'
@@ -367,12 +368,14 @@ function townCenter(team: number) {
 export const ART_SCALE = 0.5
 
 const ART = { 'gold-mine': goldMine, 'stone-mine': stoneMine, stump }
+/** Étapes d'un chantier : fondations, charpente, murs, maison finie. */
+export const BUILD_STAGES = 4
 
 // Personnages : une planche par activité, une ligne par vue, quatre poses par
-// ligne. Le dossier contient aussi build, farm, water... : les ajouter ici
+// ligne. Le dossier contient aussi farm, water... : les ajouter ici
 // suffit pour s'en servir.
 export const LOOKS = ['male', 'female'] as const
-export const ACTIONS = ['idle', 'walk', 'chop', 'mine', 'carry_wood', 'carry_stone', 'carry_gold'] as const
+export const ACTIONS = ['idle', 'walk', 'chop', 'mine', 'build', 'carry_wood', 'carry_stone', 'carry_gold'] as const
 export type Look = typeof LOOKS[number]
 export type Action = typeof ACTIONS[number]
 export const POSES = 4
@@ -388,6 +391,7 @@ export const unitFrame = (look: Look, team: number, action: Action, view: number
 /** À appeler dans preload() de la scène. */
 export function loadArt(scene: Phaser.Scene) {
   for (const [name, url] of Object.entries(ART)) scene.load.image(`art-${name}`, url)
+  scene.load.image('art-construction', construction)
   for (const look of LOOKS) for (const action of ACTIONS) {
     scene.load.image(`art-${look}-${action}`, UNIT_SHEETS[`../assets/units/${look}/${action}.png`])
   }
@@ -422,10 +426,10 @@ function recolor(context: CanvasRenderingContext2D, w: number, h: number, team: 
   context.putImageData(pixels, 0, 0)
 }
 
-/** Une pose d'une planche de personnage, sans ses marges vides. */
-function unitPose(sheet: CanvasRenderingContext2D, view: number, pose: number): Drawing {
-  const w = sheet.canvas.width / POSES, h = sheet.canvas.height / VIEWS
-  const { data } = sheet.getImageData(pose * w, view * h, w, h)
+/** Une case d'une planche, sans ses marges vides. */
+function sheetCell(sheet: CanvasRenderingContext2D, cols: number, rows: number, row: number, col: number): Drawing {
+  const w = sheet.canvas.width / cols, h = sheet.canvas.height / rows
+  const { data } = sheet.getImageData(col * w, row * h, w, h)
   let x0 = w, y0 = h, x1 = 0, y1 = 0
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     if (!data[(y * w + x) * 4 + 3]) continue
@@ -437,12 +441,12 @@ function unitPose(sheet: CanvasRenderingContext2D, view: number, pose: number): 
   const cw = x1 - x0, ch = y1 - y0
   return {
     w: cw, h: ch, trim: { w, h, x: x0, y: y0 },
-    drawTo: (context, x, y) => context.drawImage(sheet.canvas, pose * w + x0, view * h + y0, cw, ch, x, y, cw, ch),
+    drawTo: (context, x, y) => context.drawImage(sheet.canvas, col * w + x0, row * h + y0, cw, ch, x, y, cw, ch),
   }
 }
 
-/** Planche d'un personnage aux couleurs de son équipe. */
-function unitSheet(image: HTMLImageElement, team: number) {
+/** Planche aux couleurs d'une équipe. */
+function teamSheet(image: HTMLImageElement, team: number) {
   const canvas = document.createElement('canvas')
   canvas.width = image.width
   canvas.height = image.height
@@ -473,10 +477,13 @@ export function createSprites(scene: Phaser.Scene) {
 
   TEAMS.forEach((_, team) => {
     sprites.push([`town${team}`, townCenter(team)])
+    // Première ligne : un mur, pas encore utilisé
+    const houses = teamSheet(artImage(scene, 'construction'), team)
+    for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`house${team}-${i}`, sheetCell(houses, BUILD_STAGES, 2, 1, i)])
     for (const look of LOOKS) for (const action of ACTIONS) {
-      const sheet = unitSheet(artImage(scene, `${look}-${action}`), team)
+      const sheet = teamSheet(artImage(scene, `${look}-${action}`), team)
       for (let view = 0; view < VIEWS; view++) for (let pose = 0; pose < POSES; pose++) {
-        sprites.push([unitFrame(look, team, action, view, pose), unitPose(sheet, view, pose)])
+        sprites.push([unitFrame(look, team, action, view, pose), sheetCell(sheet, POSES, VIEWS, view, pose)])
       }
     }
   })

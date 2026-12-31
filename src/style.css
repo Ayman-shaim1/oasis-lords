@@ -80,6 +80,48 @@ canvas {
   object-fit: contain;
 }
 
+.commands {
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 6px;
+  min-width: 230px;
+  padding: 8px 16px 10px;
+  border: 2px solid #2b1c10;
+  background: rgb(60 38 20 / 94%);
+  text-align: center;
+}
+
+.commands p {
+  margin: 0;
+  font-size: 15px;
+}
+
+.commands button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 12px;
+  font-size: 15px;
+}
+
+.commands button.active {
+  background: #4f7a2c;
+}
+
+.commands img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.commands progress {
+  width: 100%;
+  accent-color: #7ed957;
+}
+
 .zoom-buttons {
   right: 16px;
   bottom: 16px;

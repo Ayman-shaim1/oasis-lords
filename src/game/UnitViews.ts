@@ -1,7 +1,7 @@
 import type * as Phaser from 'phaser'
 import { toWorld } from './iso'
 import { ART_SCALE, FOOT, POSES, SHEET, unitFrame, type Action } from './sprites'
-import { isWorking, type Unit, type World } from './World'
+import { isBuilding, isWorking, type Unit, type World } from './World'
 
 const STEPS_PER_TILE = 2.8 // images de marche par case parcourue
 // Au repos : respiration, et un clignement des yeux de temps en temps
@@ -25,7 +25,7 @@ function hitPose(time: number) {
   return HIT_MS.findIndex(ms => (left -= ms) < 0)
 }
 
-/** Affiche les bâtiments et les unités, et le cercle des unités choisies. */
+/** Affiche les unités et le cercle des unités choisies. */
 export class UnitViews {
   private scene: Phaser.Scene
   private world: World
@@ -36,20 +36,19 @@ export class UnitViews {
     this.scene = scene
     this.world = world
     this.rings = scene.add.graphics().setDepth(-0.5)
-    for (const b of world.buildings) {
-      const p = toWorld(b.x, b.y)
-      // La base du dessin est le coin avant du bâtiment, 32 pixels sous son centre
-      scene.add.image(p.x, p.y + 36, SHEET, `town${b.team}`).setOrigin(0.5, 1).setDepth(p.y)
-    }
-    for (const u of world.units) {
-      this.sprites.set(u, scene.add.image(0, 0, SHEET, 'bridge').setOrigin(0.5, 1).setScale(ART_SCALE))
-    }
+  }
+
+  private create(u: Unit) {
+    const sprite = this.scene.add.image(0, 0, SHEET, this.frameOf(u)).setOrigin(0.5, 1).setScale(ART_SCALE)
+    this.sprites.set(u, sprite)
+    return sprite
   }
 
   private frameOf(u: Unit) {
     const now = this.scene.time.now, view = viewOf(u)
     const frame = (action: Action, pose: number) => unitFrame(u.look, u.team, action, view, pose)
     if (isWorking(u)) return frame(u.job!.source.kind === 'wood' ? 'chop' : 'mine', hitPose(now + u.id * 170))
+    if (isBuilding(u)) return frame('build', hitPose(now + u.id * 170))
     const walking = u.path.length > 0
     const step = Math.floor(u.walked * STEPS_PER_TILE + u.id * 1.3) % POSES
     // Chargé, à l'arrêt : la pose 1, jambes jointes
@@ -60,7 +59,7 @@ export class UnitViews {
   update(selected: ReadonlySet<Unit>) {
     this.rings.clear()
     for (const u of this.world.units) {
-      const sprite = this.sprites.get(u)!
+      const sprite = this.sprites.get(u) ?? this.create(u)
       const p = toWorld(u.x, u.y)
       sprite.setFrame(this.frameOf(u)).setFlipX(u.facing.x - u.facing.y < 0)
         .setPosition(p.x, p.y + 3 + FOOT * ART_SCALE).setDepth(p.y)
@@ -69,14 +68,6 @@ export class UnitViews {
           .lineStyle(1.5, 0xf4ffd8).strokeEllipse(p.x, p.y + 1, 25, 12)
       }
     }
-  }
-
-  /** Vrai si le bâtiment de cette équipe est dessiné sous ce point. */
-  isOnBuilding(x: number, y: number, team: number) {
-    return this.world.buildings.some(b => {
-      const p = toWorld(b.x, b.y)
-      return b.team === team && Math.abs(x - p.x) < 56 && y > p.y - 70 && y < p.y + 34 - Math.abs(x - p.x) / 2
-    })
   }
 
   /** Unité dessinée sous ce point (en pixels du monde), la plus en avant d'abord. */

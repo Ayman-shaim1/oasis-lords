@@ -1,4 +1,6 @@
-import { GOLD, MAP_SIZE, mineTiles, NOTHING, PALM, STONE, TOWN_CENTER, TREE, type GameMap, type Point } from './map'
+import {
+  BRIDGE, GOLD, HOUSE, MAP_SIZE, mineTiles, NOTHING, PALM, STONE, TOWN_CENTER, TREE, type GameMap, type Point,
+} from './map'
 import { Pathfinder, tileIndex } from './pathfinding'
 import type { Look } from './sprites'
 
@@ -15,6 +17,16 @@ export const CARRY_MAX = 10
 const GATHER_PER_SECOND = 0.8
 const SEARCH_RADIUS = 20 // cases : recherche d'un autre arbre ou d'une autre mine
 const AMOUNTS: Record<Resource, number> = { wood: 100, gold: 800, stone: 350 }
+
+// Construction et population
+export const HOUSE_COST = 30 // bois
+export const VILLAGER_COST = 50 // or
+export const TRAIN_QUEUE = 5
+const HOUSE_HALF = 1 // une maison occupe 2 x 2 cases
+const BUILD_SECONDS = 20 // pour un seul bâtisseur
+const TRAIN_SECONDS = 12
+const ROOM_PER_BUILDING = 5
+const START_STOCK: Stock = { wood: 100, gold: 100, stone: 0 }
 
 export type Resource = 'wood' | 'gold' | 'stone'
 export type Stock = Readonly<Record<Resource, number>>
@@ -39,6 +51,8 @@ export interface Unit {
   /** Distance parcourue, pour l'animation des jambes. */
   walked: number
   job: Job | null
+  /** Chantier en cours, et la case d'où l'unité y travaille. */
+  site: { building: Building; spot: Point } | null
   /** Vrai pendant le trajet vers le centre-ville. */
   delivering: boolean
   carrying: { kind: Resource; amount: number } | null
@@ -46,10 +60,28 @@ export interface Unit {
   progress: number
 }
 
-export interface Building { team: Team; x: number; y: number }
+/** (x, y) est le coin commun aux cases du milieu ; `half` la moitié du côté. */
+export interface Building {
+  id: number
+  kind: 'town' | 'house'
+  team: Team
+  x: number
+  y: number
+  half: number
+  /** Chantier : de 0 à 1 (terminé). */
+  progress: number
+  /** Villageois en attente, et avancement du premier (0 à 1). */
+  queue: number
+  training: number
+}
+
+/** Ce que l'interface affiche ; un nouvel objet à chaque changement. */
+export interface Status { stock: Stock; population: number; room: number }
 
 /** Vrai si l'unité est en train de miner ou de couper. */
-export const isWorking = (u: Unit) => u.job !== null && !u.delivering && u.path.length === 0
+export const isWorking = (u: Unit) => u.job !== null && !u.site && !u.delivering && u.path.length === 0
+
+export const isBuilding = (u: Unit) => u.site !== null && !u.delivering && u.path.length === 0
 
 /** État de la partie et règles du jeu, sans affichage. */
 export class World {
@@ -60,8 +92,11 @@ export class World {
   /** Appelé quand un arbre ou une mine est épuisé. */
   onSourceGone: (source: Source) => void = () => {}
   private sources = new Map<number, Source>()
-  private stocks: Stock[] = [{ wood: 0, gold: 0, stone: 0 }, { wood: 0, gold: 0, stone: 0 }]
-  private stockListeners = new Set<() => void>()
+  /** Appelé quand un bâtiment occupe de nouvelles cases. */
+  onBuilt: (tiles: Point[]) => void = () => {}
+  private stocks: Stock[] = [START_STOCK, START_STOCK]
+  private status!: Status
+  private listeners = new Set<() => void>()
 
   constructor(map: GameMap) {
     this.map = map
@@ -77,30 +112,132 @@ export class World {
       this.paths.freeTilesNear(door, START_LOOKS.length, door)
         .forEach((tile, i) => this.addVillager(team as Team, tile, START_LOOKS[i]))
     })
+    this.changed()
   }
 
   private addTownCenter(at: Point, team: Team) {
-    for (let y = at.y - TOWN_CENTER_HALF; y < at.y + TOWN_CENTER_HALF; y++) {
-      for (let x = at.x - TOWN_CENTER_HALF; x < at.x + TOWN_CENTER_HALF; x++) {
-        this.map.objects[y][x] = TOWN_CENTER
-      }
-    }
-    this.buildings.push({ team, ...at })
+    for (const t of square(at, TOWN_CENTER_HALF)) this.map.objects[t.y][t.x] = TOWN_CENTER
+    this.addBuilding('town', at, team, TOWN_CENTER_HALF, 1)
+  }
+
+  private addBuilding(kind: Building['kind'], { x, y }: Point, team: Team, half: number, progress: number) {
+    const building: Building = { id: this.buildings.length + 1, kind, team, x, y, half, progress, queue: 0, training: 0 }
+    this.buildings.push(building)
+    return building
   }
 
   private addVillager(team: Team, tile: Point, look: Look) {
     this.units.push({
       id: this.units.length + 1, team, look, x: tile.x + 0.5, y: tile.y + 0.5,
       path: [], facing: { x: 1, y: 0 }, walked: 0,
-      job: null, delivering: false, carrying: null, progress: 0,
+      job: null, site: null, delivering: false, carrying: null, progress: 0,
     })
   }
 
   // Fonctions fléchées : passées telles quelles à useSyncExternalStore
-  getStock = () => this.stocks[PLAYER]
-  onStockChange = (listener: () => void) => {
-    this.stockListeners.add(listener)
-    return () => { this.stockListeners.delete(listener) }
+  getStatus = () => this.status
+  onChange = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private changed() {
+    this.status = {
+      stock: this.stocks[PLAYER],
+      population: this.units.filter(u => u.team === PLAYER).length,
+      room: this.buildings.filter(b => b.team === PLAYER && b.progress >= 1).length * ROOM_PER_BUILDING,
+    }
+    this.listeners.forEach(listener => listener())
+  }
+
+  /** Vrai si une maison peut occuper les 2 x 2 cases autour de ce coin. */
+  canBuildAt(at: Point) {
+    const tiles = square(at, HOUSE_HALF)
+    if (!tiles.every(t => this.paths.isOpen(t.x, t.y) && this.map.terrain[t.y][t.x] !== BRIDGE)) return false
+    // Toujours un passage entre deux bâtiments : personne ne peut être enfermé
+    if (square(at, HOUSE_HALF + 1).some(t => [HOUSE, TOWN_CENTER].includes(this.map.objects[t.y]?.[t.x]))) return false
+    const footprint = new Set(tiles.map(tileIndex))
+    return !this.units.some(u => footprint.has(tileIndex(u)))
+  }
+
+  /** Pose le chantier d'une maison et y envoie les bâtisseurs. */
+  buildHouse(at: Point, builders: Unit[], team: Team = PLAYER) {
+    if (this.stocks[team].wood < HOUSE_COST || !this.canBuildAt(at)) return null
+    const tiles = square(at, HOUSE_HALF)
+    for (const t of tiles) this.map.objects[t.y][t.x] = HOUSE
+    this.paths.refresh()
+    const house = this.addBuilding('house', at, team, HOUSE_HALF, 0)
+    this.addStock(team, 'wood', -HOUSE_COST)
+    this.onBuilt(tiles)
+    this.sendToSite(builders, house)
+    this.repath(builders)
+    return house
+  }
+
+  /** Envoie des unités travailler sur un chantier. */
+  sendToSite(units: Unit[], building: Building) {
+    for (const u of units) {
+      this.stop(u)
+      this.joinSite(u, building)
+    }
+  }
+
+  private joinSite(u: Unit, building: Building) {
+    const taken = this.takenBy(this.units.filter(other => other !== u))
+    const spots = this.spotsAround(square(building, building.half))
+      .filter(p => this.paths.canReach(u, p))
+      .map(p => ({ p, d: Math.hypot(p.x + 0.5 - u.x, p.y + 0.5 - u.y) + (taken.has(tileIndex(p)) ? 1000 : 0) }))
+      .sort((a, b) => a.d - b.d)
+    if (!spots.length || !this.walkTo(u, spots[0].p)) return false
+    u.site = { building, spot: spots[0].p }
+    return true
+  }
+
+  /** Un nouveau bâtiment peut couper des trajets : les refaire. */
+  private repath(except: Unit[]) {
+    for (const u of this.units) {
+      if (except.includes(u)) continue
+      const end = u.path[u.path.length - 1]
+      const clear = u.path.every((p, i) => this.paths.clearLine(i ? u.path[i - 1] : u, p))
+      const lostSpot = u.job && !this.paths.isOpen(u.job.spot.x, u.job.spot.y)
+      if (clear && !lostSpot) continue
+      // Oublier l'ancien trajet d'abord : il traverse le bâtiment
+      const { job, site } = u
+      u.path = []
+      u.site = null
+      if (u.delivering) this.goDeliver(u)
+      else if (site) this.joinSite(u, site.building)
+      else if (job) this.findNext(u, job.source)
+      else if (end) this.moveUnits([u], end)
+    }
+  }
+
+  /** Raison pour laquelle on ne peut pas former de villageois, ou null. */
+  trainProblem(team: Team = PLAYER) {
+    const town = this.buildings.find(b => b.team === team && b.kind === 'town')!
+    const room = this.buildings.filter(b => b.team === team && b.progress >= 1).length * ROOM_PER_BUILDING
+    if (this.units.filter(u => u.team === team).length + town.queue >= room) return 'Plus de place : construis une maison.'
+    if (this.stocks[team].gold < VILLAGER_COST) return "Il manque de l'or : envoie des villageois à la mine."
+    return town.queue >= TRAIN_QUEUE ? 'File pleine.' : null
+  }
+
+  train(town: Building) {
+    if (town.kind !== 'town' || this.trainProblem(town.team)) return
+    town.queue++
+    this.addStock(town.team, 'gold', -VILLAGER_COST)
+  }
+
+  private updateTraining(town: Building, seconds: number) {
+    if (!town.queue) return
+    town.training += seconds / TRAIN_SECONDS
+    if (town.training < 1) return
+    town.training = 0
+    town.queue--
+    // Le tour du bâtiment reste toujours libre : point de départ sûr
+    const door = { x: town.x + town.half, y: town.y + town.half }
+    const [tile = door] = this.paths.freeTilesNear(door, 1, door, this.takenBy(this.units))
+    this.addVillager(town.team, tile, this.units.length % 2 ? 'female' : 'male')
+    this.changed()
   }
 
   /** Arbre ou mine de cette case, s'il y en a un. */
@@ -136,6 +273,7 @@ export class World {
 
   private stop(u: Unit) {
     u.job = null
+    u.site = null
     u.delivering = false
     u.progress = 0
     u.path = []
@@ -147,6 +285,7 @@ export class World {
     for (const u of others) {
       taken.add(tileIndex(u.path[u.path.length - 1] ?? u))
       if (u.job) taken.add(tileIndex(u.job.spot))
+      if (u.site) taken.add(tileIndex(u.site.spot))
     }
     return taken
   }
@@ -189,7 +328,7 @@ export class World {
   }
 
   private goDeliver(u: Unit) {
-    const town = this.buildings.find(b => b.team === u.team)!
+    const town = this.buildings.find(b => b.team === u.team && b.kind === 'town')!
     const taken = this.takenBy(this.units.filter(other => other !== u))
     const doors = ring({ x: town.x - 0.5, y: town.y - 0.5 }, TOWN_CENTER_HALF + 0.5)
       .filter(p => this.paths.canReach(u, p))
@@ -206,8 +345,11 @@ export class World {
       u.delivering = false
       if (u.carrying) this.addStock(u.team, u.carrying.kind, u.carrying.amount)
       u.carrying = null
-      if (u.job && u.job.source.left > 0) this.walkTo(u, u.job.spot)
-      else if (u.job) this.findNext(u, u.job.source)
+      if (u.job && !(u.job.source.left > 0 && this.walkTo(u, u.job.spot))) this.findNext(u, u.job.source)
+      return
+    }
+    if (u.site) {
+      this.buildSite(u, u.site.building, seconds)
       return
     }
     if (!u.job) return
@@ -216,7 +358,7 @@ export class World {
       this.findNext(u, source)
       return
     }
-    this.faceSource(u, source)
+    this.face(u, source.tiles)
     u.progress += GATHER_PER_SECOND * seconds
     u.carrying ??= { kind: source.kind, amount: 0 }
     while (u.progress >= 1 && u.carrying.amount < CARRY_MAX && source.left > 0) {
@@ -236,7 +378,22 @@ export class World {
     if (!this.startJob(u, old.kind, old.tiles[0], SEARCH_RADIUS) && u.carrying?.amount) this.goDeliver(u)
   }
 
-  private faceSource(u: Unit, { tiles }: Source) {
+  private buildSite(u: Unit, building: Building, seconds: number) {
+    if (building.progress < 1) {
+      this.face(u, square(building, building.half))
+      building.progress = Math.min(1, building.progress + seconds / BUILD_SECONDS)
+      if (building.progress >= 1) this.changed()
+      return
+    }
+    // Terminé : aider au chantier voisin, sinon attendre les ordres
+    u.site = null
+    const next = this.buildings
+      .filter(b => b.team === u.team && b.progress < 1 && Math.hypot(b.x - u.x, b.y - u.y) < SEARCH_RADIUS)
+      .sort((a, b) => Math.hypot(a.x - u.x, a.y - u.y) - Math.hypot(b.x - u.x, b.y - u.y))[0]
+    if (next) this.joinSite(u, next)
+  }
+
+  private face(u: Unit, tiles: Point[]) {
     const x = tiles.reduce((sum, t) => sum + t.x + 0.5, 0) / tiles.length - u.x
     const y = tiles.reduce((sum, t) => sum + t.y + 0.5, 0) / tiles.length - u.y
     const length = Math.hypot(x, y)
@@ -255,7 +412,7 @@ export class World {
   private addStock(team: Team, kind: Resource, amount: number) {
     const stock = this.stocks[team]
     this.stocks[team] = { ...stock, [kind]: stock[kind] + amount }
-    this.stockListeners.forEach(listener => listener())
+    this.changed()
   }
 
   /** Envoie des unités vers un point ; chacune reçoit sa propre case d'arrivée. */
@@ -287,6 +444,7 @@ export class World {
 
   /** Fait avancer la partie de `seconds`. */
   update(seconds: number) {
+    for (const b of this.buildings) this.updateTraining(b, seconds)
     for (const u of this.units) {
       let left = VILLAGER_SPEED * seconds
       while (left > 0 && u.path.length) {
@@ -317,6 +475,13 @@ function ring({ x, y }: Point, r: number) {
   for (let i = -r; i < r; i++) {
     tiles.push({ x: x + i, y: y - r }, { x: x + r, y: y + i }, { x: x - i, y: y + r }, { x: x - r, y: y - i })
   }
+  return tiles
+}
+
+/** Cases d'un carré centré sur un coin de case. */
+function square({ x, y }: Point, half: number) {
+  const tiles: Point[] = []
+  for (let j = y - half; j < y + half; j++) for (let i = x - half; i < x + half; i++) tiles.push({ x: i, y: j })
   return tiles
 }
 

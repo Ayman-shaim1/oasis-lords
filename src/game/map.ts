@@ -22,6 +22,7 @@ export const CLIFF = 5 // falaises du désert
 export const GOLD = 6
 export const TOWN_CENTER = 7 // posé par World
 export const STONE = 8
+export const HOUSE = 9 // posé par World
 
 // Décor sans effet sur les déplacements
 export const BUSH = 1
