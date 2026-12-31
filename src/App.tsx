@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { FullscreenButton } from './components/FullscreenButton'
 import { GameView } from './components/GameView'
 import { ZoomButtons } from './components/ZoomButtons'
 import type { GameScene } from './game/GameScene'
@@ -14,6 +15,7 @@ export function App() {
       <GameView onScene={setScene} />
       {!scene && <p className="ui loading">Création de la carte…</p>}
       {scene && <ZoomButtons scene={scene} />}
+      {scene && <FullscreenButton />}
       {scene && DebugPanel && (
         <Suspense>
           <DebugPanel scene={scene} />

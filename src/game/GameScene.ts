@@ -1,18 +1,22 @@
 import * as Phaser from 'phaser'
-import { MAX_ZOOM, MIN_ZOOM, START_ZOOM } from './config'
-import { toWorld, WORLD_H, WORLD_W } from './iso'
+import { CameraControls } from './CameraControls'
+import { toWorld } from './iso'
 import { generateMap, MAP_SIZE, type GameMap } from './map'
 import { Scenery } from './Scenery'
-import { createSprites, SHEET } from './sprites'
+import { SelectionControls } from './SelectionControls'
+import { createSprites, loadArt, SHEET } from './sprites'
+import { UnitViews } from './UnitViews'
+import { PLAYER, World } from './World'
 
-const CAMERA_SPEED = 700 // pixels écran par seconde
+const MAX_STEP = 0.1 // secondes : évite un bond après une pause de l'onglet
 
 export class GameScene extends Phaser.Scene {
   map!: GameMap
+  world!: World
   scenery!: Scenery
-  private cursors!: Phaser.Types.Input.Keyboard.CursorKeys
-  private wheel = 0
-  private zoomListeners = new Set<() => void>()
+  camera!: CameraControls
+  selection!: SelectionControls
+  private views!: UnitViews
   private onReady: (scene: GameScene) => void
 
   constructor(onReady: (scene: GameScene) => void) {
@@ -20,11 +24,8 @@ export class GameScene extends Phaser.Scene {
     this.onReady = onReady
   }
 
-  // Lecture du zoom par React (useSyncExternalStore)
-  getZoom = () => this.cameras.main?.zoom ?? START_ZOOM
-  onZoomChange = (listener: () => void) => {
-    this.zoomListeners.add(listener)
-    return () => { this.zoomListeners.delete(listener) }
+  preload() {
+    loadArt(this)
   }
 
   create() {
@@ -35,15 +36,26 @@ export class GameScene extends Phaser.Scene {
       : Math.floor(Math.random() * 1_000_000)
     this.map = generateMap(seed)
     console.info(`Carte : seed=${seed}`)
+    this.world = new World(this.map)
 
     createSprites(this)
     this.scenery = new Scenery(this, this.map)
     this.drawLandmarks()
     this.drawBorder()
-    this.setupCamera()
+    this.views = new UnitViews(this, this.world)
+    this.camera = new CameraControls(this)
+    this.selection = new SelectionControls(this, this.world, this.views)
+    this.goHome()
+    this.input.keyboard!.on('keydown-H', () => this.goHome())
 
     this.events.on(Phaser.Scenes.Events.PRE_RENDER, () => this.scenery.update(this.cameras.main.worldView))
     this.onReady(this)
+  }
+
+  /** Centre la caméra sur le camp du joueur. */
+  private goHome() {
+    const home = toWorld(this.map.starts[PLAYER].x, this.map.starts[PLAYER].y)
+    this.cameras.main.centerOn(home.x, home.y)
   }
 
   private drawLandmarks() {
@@ -66,48 +78,10 @@ export class GameScene extends Phaser.Scene {
       .lineStyle(3, 0x8a5a32).strokePoints(corners, true, true)
   }
 
-  private setupCamera() {
-    const cam = this.cameras.main
-    cam.setZoom(START_ZOOM).centerOn(WORLD_W / 2, WORLD_H / 2)
-
-    this.cursors = this.input.keyboard!.createCursorKeys()
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (!p.isDown) return
-      this.moveCamera((p.prevPosition.x - p.x) / cam.zoom, (p.prevPosition.y - p.y) / cam.zoom)
-    })
-    this.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
-      this.wheel += dy
-      if (Math.abs(this.wheel) < 80) return
-      this.changeZoom(-Math.sign(this.wheel))
-      this.wheel = 0
-    })
-  }
-
-  changeZoom(step: number) {
-    // Zoom entier pour garder des pixels nets
-    const cam = this.cameras.main
-    cam.setZoom(Phaser.Math.Clamp(cam.zoom + step, MIN_ZOOM, MAX_ZOOM))
-    this.zoomListeners.forEach(listener => listener())
-  }
-
-  private moveCamera(dx: number, dy: number) {
-    const cam = this.cameras.main
-    // Le centre de l'écran reste toujours à l'intérieur du losange
-    let x = cam.scrollX + cam.width / 2 + dx - WORLD_W / 2
-    let y = cam.scrollY + cam.height / 2 + dy - WORLD_H / 2
-    const outside = Math.abs(x) / (WORLD_W / 2) + Math.abs(y) / (WORLD_H / 2)
-    if (outside > 1) {
-      x /= outside
-      y /= outside
-    }
-    cam.centerOn(x + WORLD_W / 2, y + WORLD_H / 2)
-  }
-
   update(_time: number, delta: number) {
-    const { left, right, up, down } = this.cursors
-    const step = (CAMERA_SPEED * delta) / 1000 / this.cameras.main.zoom
-    const dx = Number(right.isDown) - Number(left.isDown)
-    const dy = Number(down.isDown) - Number(up.isDown)
-    if (dx || dy) this.moveCamera(dx * step, dy * step)
+    this.camera.update(delta)
+    this.world.update(Math.min(delta / 1000, MAX_STEP))
+    this.selection.update()
+    this.views.update(this.selection.selected)
   }
 }

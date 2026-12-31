@@ -20,6 +20,8 @@ export const BOULDER = 3
 export const CRAG = 4 // rochers gris
 export const CLIFF = 5 // falaises du désert
 export const GOLD = 6
+export const TOWN_CENTER = 7 // posé par World
+export const STONE = 8
 
 // Décor sans effet sur les déplacements
 export const BUSH = 1
@@ -41,13 +43,17 @@ const NEUTRAL_DEPOSITS: Record<DepositKind, number> = {
 const HOME_DEPOSITS: [DepositKind, number, number][] = [
   ['goldVein', 16, 21], ['stoneField', 17, 23], ['goldMine', 33, 45], ['stoneMountain', 35, 48],
 ]
-const SMALL_DEPOSIT_TILES = 14
+const SMALL_DEPOSIT_MINES = 4
 const HOME_FORESTS = 3
 const START_CLEAR_RADIUS = 12
 
 export type DepositKind = 'goldVein' | 'goldMine' | 'stoneField' | 'stoneMountain'
 export interface Deposit { x: number; y: number; r: number; kind: DepositKind }
 export interface Point { x: number; y: number }
+
+/** Mine de 2 x 2 cases ; (x, y) est le coin commun aux quatre cases. */
+export interface Mine extends Point { kind: typeof GOLD | typeof STONE }
+export const mineTiles = ({ x, y }: Point) => [[x - 1, y - 1], [x, y - 1], [x - 1, y], [x, y]]
 export type Field = (x: number, y: number) => number
 
 export interface GameMap {
@@ -56,6 +62,7 @@ export interface GameMap {
   objects: number[][] // [y][x] : NOTHING, TREE, PALM...
   decor: number[][]
   species: number[][] // essence des arbres, voir SPECIES
+  mines: Mine[]
   deposits: Deposit[] // les premiers sont ceux garantis aux camps
   starts: [Point, Point]
   bridges: Point[]
@@ -319,6 +326,7 @@ function build(seed: number, attempt: number): GameMap | null {
 
   // Gisements : d'abord ceux des camps, puis le reste au hasard
   const deposits: Deposit[] = []
+  const mines: Mine[] = []
   const radius: Record<DepositKind, [number, number]> = {
     goldVein: [2, 2.6], goldMine: [4, 6.5], stoneField: [2.2, 3], stoneMountain: [4, 7],
   }
@@ -329,22 +337,27 @@ function build(seed: number, attempt: number): GameMap | null {
     taken.push({ ...p, r })
     deposits.push({ ...p, r, kind })
     const big = r > 3.5
+    const gold = kind === 'goldVein' || kind === 'goldMine'
     const facing = Math.PI / 4 + between(-0.7, 0.7), arc = between(1.2, 2)
-    const small: { x: number; y: number; e: number }[] = []
-    eachTile(blob(p, r, big ? 4 : 2), 4, (x, y, d) => {
-      const e = d + wobble(x, y) * (big ? 0.9 : 0.4)
-      if (e < 3) kept[y][x] = 1
-      if (!big) small.push({ x, y, e })
-      if (!big || e > 0) return
-      // L'or affleure sur un côté de la montagne, visible par le joueur
-      const angle = Math.atan2(y + 0.5 - p.y, x + 0.5 - p.x) - facing
+    const shape = blob(p, r, big ? 4 : 2)
+    eachTile(shape, 5, (x, y, d) => { if (d < 3.5) kept[y][x] = 1 })
+
+    // Une mine occupe 2 x 2 cases ; elles sont rangées côte à côte
+    const spots: { x: number; y: number; d: number }[] = []
+    for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) {
+      const x = Math.round(p.x) + i * 2, y = Math.round(p.y) + j * 2
+      spots.push({ x, y, d: Math.min(...shape.map(c => Math.hypot(x - c.x, y - c.y) - c.r)) })
+    }
+    // Petits gisements : toujours le même nombre de mines, pour l'équité
+    const chosen = big ? spots.filter(m => m.d < 0) : spots.sort((a, b) => a.d - b.d).slice(0, SMALL_DEPOSIT_MINES)
+    for (const m of chosen) {
+      // Dans une montagne, l'or affleure sur un côté, visible par le joueur
+      const angle = Math.atan2(m.y - p.y, m.x - p.x) - facing
       const front = Math.abs(Math.atan2(Math.sin(angle), Math.cos(angle))) < arc
-      if (kind === 'goldMine' && e > -1.5 && front) objects[y][x] = random() < 0.8 ? GOLD : NOTHING
-      else objects[y][x] = CRAG
-    })
-    // Petits gisements : toujours le même nombre de cases, pour l'équité
-    small.sort((a, b) => a.e - b.e).slice(0, SMALL_DEPOSIT_TILES)
-      .forEach(t => { objects[t.y][t.x] = kind === 'goldVein' ? GOLD : BOULDER })
+      const content = gold && (!big || (m.d > -2.4 && front)) ? GOLD : STONE
+      for (const [x, y] of mineTiles(m)) objects[y][x] = content
+      mines.push({ x: m.x, y: m.y, kind: content })
+    }
     return true
   }
   for (const [kind, min, max] of HOME_DEPOSITS) {
@@ -453,7 +466,7 @@ function build(seed: number, attempt: number): GameMap | null {
   }
 
   const map: GameMap = {
-    seed, terrain, objects, decor, species, deposits, starts, bridges, waterfall,
+    seed, terrain, objects, decor, species, mines, deposits, starts, bridges, waterfall,
     fields: { water, road, desert },
   }
 

@@ -5,7 +5,7 @@ import { Overlay } from './Overlay'
 
 const REFRESH_MS = 100
 const LAYERS: [LayerName, string][] = [
-  ['grid', 'Grille'], ['blocked', 'Cases bloquées'], ['starts', 'Départs'],
+  ['grid', 'Grille'], ['blocked', 'Cases bloquées'], ['starts', 'Départs'], ['paths', 'Chemins des unités'],
 ]
 
 /** Débogueur (développement seulement) : bouton Debug ou touche F3. */

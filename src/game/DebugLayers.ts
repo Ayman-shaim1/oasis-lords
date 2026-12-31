@@ -6,9 +6,9 @@ import { isWalkable, MAP_SIZE } from './map'
 const LAYER_DEPTH = 1_000_000
 // Dans l'ordre des constantes de map.ts
 const GROUND_NAMES = ['herbe', 'sable', 'eau', 'chemin', 'pont']
-const OBJECT_NAMES = ['', 'arbre', 'palmier', 'rocher', 'montagne', 'falaise', 'or']
+const OBJECT_NAMES = ['', 'arbre', 'palmier', 'rocher', 'montagne', 'falaise', 'or', 'centre-ville', 'pierre']
 
-export type LayerName = 'grid' | 'blocked' | 'starts'
+export type LayerName = 'grid' | 'blocked' | 'starts' | 'paths'
 
 /** Calques et informations du débogueur (développement seulement). */
 export class DebugLayers {
@@ -18,12 +18,12 @@ export class DebugLayers {
 
   constructor(scene: GameScene) {
     this.scene = scene
-    this.layers = { grid: this.createGrid(), blocked: this.layer(), starts: this.createStarts() }
-    scene.events.on(Phaser.Scenes.Events.PRE_RENDER, this.drawBlocked, this)
+    this.layers = { grid: this.createGrid(), blocked: this.layer(), starts: this.createStarts(), paths: this.layer() }
+    scene.events.on(Phaser.Scenes.Events.PRE_RENDER, this.redraw, this)
   }
 
   destroy() {
-    this.scene.events?.off(Phaser.Scenes.Events.PRE_RENDER, this.drawBlocked, this)
+    this.scene.events?.off(Phaser.Scenes.Events.PRE_RENDER, this.redraw, this)
     Object.values(this.layers).forEach(layer => layer.destroy())
   }
 
@@ -48,7 +48,28 @@ export class DebugLayers {
       `Caméra  ${Math.floor(center.x)}, ${Math.floor(center.y)}`,
       `Sprites ${scenery.spriteCount}`,
       ...this.describeTile(Math.floor(tile.x), Math.floor(tile.y)),
+      ...[...this.scene.selection.selected].slice(0, 8).map(u =>
+        `Unité ${u.id} ${u.path.length ? 'marche' : 'attend'} ${Math.floor(u.x)}, ${Math.floor(u.y)}`),
     ].join('\n')
+  }
+
+  private redraw() {
+    this.drawBlocked()
+    this.drawPaths()
+  }
+
+  private drawPaths() {
+    const g = this.layers.paths
+    if (!g.visible) return
+    g.clear().lineStyle(1.5, 0xffe27a, 0.9).fillStyle(0xff7a2a)
+    for (const u of this.scene.world.units) {
+      let from = toWorld(u.x, u.y)
+      for (const point of u.path) {
+        const to = toWorld(point.x, point.y)
+        g.lineBetween(from.x, from.y, to.x, to.y).fillCircle(to.x, to.y, 2.5)
+        from = to
+      }
+    }
   }
 
   private layer() {

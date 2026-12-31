@@ -1,4 +1,19 @@
 import type * as Phaser from 'phaser'
+import farmer from '../assets/sprites/farmer.png'
+import goldMine from '../assets/sprites/gold-mine.png'
+import lumberjack from '../assets/sprites/lumberjack.png'
+import miner from '../assets/sprites/miner.png'
+import stoneMine from '../assets/sprites/stone-mine.png'
+import villagerBackSide from '../assets/sprites/villager-back-side.png'
+import villagerBack from '../assets/sprites/villager-back.png'
+import villagerFront from '../assets/sprites/villager-front.png'
+import villagerFrontSide from '../assets/sprites/villager-front-side.png'
+import villagerSide from '../assets/sprites/villager-side.png'
+import womanBackSide from '../assets/sprites/woman-back-side.png'
+import womanBack from '../assets/sprites/woman-back.png'
+import womanFront from '../assets/sprites/woman-front.png'
+import womanFrontSide from '../assets/sprites/woman-front-side.png'
+import womanSide from '../assets/sprites/woman-side.png'
 import { createRandom } from './map'
 import { Pixels } from './pixels'
 
@@ -8,7 +23,7 @@ import { Pixels } from './pixels'
 
 /** Nombre de variantes par type : images "tree0", "tree1"... */
 export const VARIANTS = {
-  tree: 9, pine: 4, palm: 4, boulder: 4, crag: 8, cliff: 5, gold: 3,
+  tree: 9, pine: 4, palm: 4, boulder: 4, crag: 8, cliff: 5,
   bush: 3, flowers: 3, reeds: 2, lily: 2,
 } as const
 export type SpriteKind = keyof typeof VARIANTS
@@ -118,7 +133,6 @@ function palm(random: Random) {
 
 const GREY = [0x3f3a4a, 0x5b5566, 0x7a7383, 0x98909a, 0xaea6aa, 0xc2bab8]
 const BROWN = [0x4d2f38, 0x71464a, 0x966054, 0xb57a5c, 0xd39a68, 0xecbd7c]
-const YELLOW = [0x7a4d12, 0xa9731a, 0xd49a20, 0xf0bf30, 0xffde5c, 0xfff3a8]
 
 /** Bloc de roche vertical : dessus clair, face gauche éclairée, face droite sombre. */
 function column(p: Pixels, random: Random, cx: number, base: number, w: number, h: number, c: number[]) {
@@ -181,17 +195,6 @@ function boulder(random: Random) {
   stone(p, random, 22, 14, 5 + Math.round(random() * 2), GREY)
   if (random() < 0.6) stone(p, random, 7, 17, 4, GREY)
   p.outline(0x2a2230)
-  return p
-}
-
-function gold(random: Random) {
-  const p = new Pixels(40, 32)
-  stone(p, random, 13, 14, 9, GREY)
-  stone(p, random, 27, 15, 9, GREY)
-  for (let i = 0; i < 11; i++) {
-    stone(p, random, Math.round(8 + random() * 24), Math.round(12 + (i / 11) * 14), 3 + Math.round(random() * 2), YELLOW)
-  }
-  p.outline(0x3a2612)
   return p
 }
 
@@ -290,24 +293,207 @@ function waterfall(frame: number) {
   return p
 }
 
+/** Couleurs de chaque équipe, du plus sombre au plus clair : bleu, rouge. */
+const TEAMS = [
+  [0x142a6b, 0x1f45a8, 0x2f6bdc, 0x6fa4f5],
+  [0x5e1216, 0x98201f, 0xcc3a2c, 0xf0806a],
+]
+const WALL = [0x6f6252, 0x8c7d68, 0xb5a487, 0xd0bf9f, 0xe4d6b8]
+const ROOF = [0x6e2f1c, 0x94431f, 0xb95a2a, 0xd67a3c]
+
+/**
+ * Bloc isométrique en pierre. (cx, base) est son coin avant, `half` la moitié
+ * de sa largeur à l'écran.
+ */
+function block(p: Pixels, cx: number, base: number, half: number, height: number) {
+  for (let x = -half; x <= half; x++) {
+    const bottom = base - Math.abs(x) / 2
+    for (let h = 0; h <= height; h++) {
+      const row = Math.floor(h / 5), joint = (Math.abs(x) + (row % 2) * 5) % 10 === 0
+      let tone = x < 0 ? 3 : 1
+      if (h % 5 === 0 || joint) tone -= 1
+      if (h > height - 2) tone += 1
+      p.set(cx + x, bottom - h, WALL[tone])
+    }
+    const depth = (half - Math.abs(x)) / 2
+    for (let y = -depth; y <= depth; y++) p.set(cx + x, base - half / 2 - height + y, WALL[4])
+  }
+}
+
+/** Toit à quatre pans posé sur un bloc de mêmes dimensions. */
+function roof(p: Pixels, cx: number, base: number, half: number, rise: number, tones: number[]) {
+  const middle = base - half / 2
+  for (let x = -half; x <= half; x++) {
+    const eave = middle + (half - Math.abs(x)) / 2
+    const top = middle - rise * (1 - Math.abs(x) / half)
+    for (let y = Math.round(top); y <= eave; y++) {
+      const slope = (eave - y) / Math.max(1, eave - top)
+      const rows = Math.floor(slope * rise * 0.32)
+      const seam = (slope * rise * 0.32) % 1 < 0.3
+      let tone = (x < 0 ? 2 : 1) + (seam ? -1 : 0) + ((Math.abs(x) + rows * 3) % 6 === 0 ? 1 : 0)
+      if (eave - y < 2) tone = 0
+      p.set(cx + x, y, tones[Math.min(3, Math.max(0, tone))])
+    }
+  }
+}
+
+function townCenter(team: number) {
+  const p = new Pixels(140, 138)
+  const cx = 70, front = 132, color = TEAMS[team]
+  block(p, cx, front, 62, 4) // socle
+  block(p, cx, front - 12, 48, 26) // grande salle
+
+  // Fenêtres, porte et auvent aux couleurs de l'équipe
+  const wall = (x: number, h: number) => front - 12 - Math.abs(x) / 2 - h
+  for (const x0 of [-40, -14, 11, 37]) {
+    for (let x = x0; x < x0 + 4; x++) for (let h = 10; h < 19; h++) p.set(cx + x, wall(x, h), h === 10 ? WALL[4] : 0x2f2a36)
+  }
+  for (let x = -32; x <= -20; x++) {
+    const arch = 17 - Math.abs(x + 26) * 0.5
+    for (let h = 0; h < arch; h++) p.set(cx + x, wall(x, h), Math.abs(x + 26) > 5 ? WALL[1] : x % 3 ? 0x5a3820 : 0x3c2414)
+  }
+  for (let x = 17; x <= 34; x++) for (let k = 0; k < 7; k++) {
+    p.set(cx + x + k * 0.6, wall(x, 19) + k, color[Math.floor(x / 3) % 2 ? 3 : 1])
+  }
+
+  roof(p, cx, front - 36, 54, 34, ROOF)
+  const towerFront = front - 56
+  block(p, cx, towerFront, 17, 22)
+  for (const x0 of [-10, 7]) p.rect(cx + x0, towerFront - 19, 3, 8, 0x2f2a36)
+  for (let x = -17; x <= 17; x++) for (let k = 0; k < 3; k++) {
+    p.set(cx + x, towerFront - Math.abs(x) / 2 - 6 + k, color[x < 0 ? 2 : 1])
+  }
+  roof(p, cx, towerFront - 20, 20, 20, color)
+
+  p.rect(cx, 3, 1, 20, 0x3c2414)
+  for (let x = 0; x < 15; x++) {
+    const wave = Math.round(Math.sin(x * 0.55))
+    for (let y = 0; y < 8 - Math.floor(x / 6); y++) p.set(cx + 1 + x, 4 + y + wave, color[y < 2 ? 3 : 2])
+  }
+  p.outline(0x241a16)
+  return p
+}
+
+export const WALK_FRAMES = 4
+
+// --- Dessins importés (src/assets/sprites) ----------------------------------
+// Ils sont deux fois plus fins que le reste du décor : affichés à moitié taille.
+export const ART_SCALE = 0.5
+
+const ART = {
+  'villager-front': villagerFront, 'villager-front-side': villagerFrontSide, 'villager-side': villagerSide,
+  'villager-back-side': villagerBackSide, 'villager-back': villagerBack,
+  'woman-front': womanFront, 'woman-front-side': womanFrontSide, 'woman-side': womanSide,
+  'woman-back-side': womanBackSide, 'woman-back': womanBack,
+  miner, lumberjack, farmer,
+  'gold-mine': goldMine, 'stone-mine': stoneMine,
+}
+type ArtName = keyof typeof ART
+// Personnages avec un seul dessin, et hauteur de leurs genoux dans l'image
+const STILL_PEOPLE: [ArtName, number][] = [
+  ['miner', 0.752], ['lumberjack', 0.752], ['farmer', 0.752],
+]
+// Planches : images 0 à 3 au repos, 4 à 7 en marche
+const SHEET_CELLS = 8
+
+/** Personnages animés : une planche par vue. */
+const ANIMATED = ['villager', 'woman'] as const
+
+/** Vues dessinées, de face à dos ; la gauche est le miroir de la droite. */
+export const VIEWS = ['front', 'front-side', 'side', 'back-side', 'back'] as const
+
+/** À appeler dans preload() de la scène. */
+export function loadArt(scene: Phaser.Scene) {
+  for (const [name, url] of Object.entries(ART)) scene.load.image(`art-${name}`, url)
+}
+
+interface Drawing { w: number; h: number; drawTo(context: CanvasRenderingContext2D, x: number, y: number): void }
+
+function drawing(w: number, h: number, paint: (context: CanvasRenderingContext2D) => void): Drawing {
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  paint(canvas.getContext('2d')!)
+  return { w, h, drawTo: (context, x, y) => context.drawImage(canvas, x, y) }
+}
+
+const artImage = (scene: Phaser.Scene, name: ArtName) =>
+  scene.textures.get(`art-${name}`).getSourceImage() as HTMLImageElement
+
+/** Remplace le bleu des vêtements par la couleur de l'équipe. */
+function recolor(context: CanvasRenderingContext2D, w: number, h: number, team: number) {
+  if (team === 0) return
+  const pixels = context.getImageData(0, 0, w, h), { data } = pixels
+  for (let i = 0; i < data.length; i += 4) {
+    const [r, g, b] = [data[i], data[i + 1], data[i + 2]]
+    if (b < 40 || b < r * 1.4 || b < g * 1.4) continue
+    data[i] = b * 0.88
+    data[i + 1] = g * 0.8
+    data[i + 2] = r * 0.9
+  }
+  context.putImageData(pixels, 0, 0)
+}
+
+/** Une image d'une planche d'animation (images de même largeur, sur une ligne). */
+function sheetCell(image: HTMLImageElement, cell: number, team: number) {
+  const w = image.width / SHEET_CELLS, h = image.height
+  return drawing(w, h, context => {
+    context.drawImage(image, cell * w, 0, w, h, 0, 0, w, h)
+    recolor(context, w, h, team)
+  })
+}
+
+/** Dessin fixe ; en attendant une vraie planche, une jambe se lève sur les images 1 et 3. */
+function stillPerson(image: HTMLImageElement, team: number, frame: number, kneeRatio: number) {
+  const { width: w, height: h } = image
+  const knees = Math.round(h * kneeRatio)
+  const between = Math.round(w * 0.487) // entre les deux jambes
+  return drawing(w, h, context => {
+    const lifted = frame === 1 ? 0 : frame === 3 ? 1 : -1
+    context.drawImage(image, 0, 0, w, knees, 0, frame % 2 ? 0 : 1, w, knees)
+    // Les jambes passent sous la tunique
+    context.globalCompositeOperation = 'destination-over'
+    for (const leg of [0, 1]) {
+      const x = leg ? between : 0, width = leg ? w - between : between
+      context.drawImage(image, x, knees - 4, width, h - knees + 4, x, knees - 4 - (leg === lifted ? 4 : 0), width, h - knees + 4)
+    }
+    recolor(context, w, h, team)
+  })
+}
+
 /** Texture unique contenant tous les sprites : la carte graphique dessine tout d'un coup. */
 export const SHEET = 'sprites'
 const SHEET_SIZE = 1024
 
 export function createSprites(scene: Phaser.Scene) {
   const painters: Record<SpriteKind, (random: Random, variant: number) => Pixels> = {
-    tree, pine, palm, boulder, gold, bush, flowers, reeds, lily,
+    tree, pine, palm, boulder, bush, flowers, reeds, lily,
     // Du plus bas (bord de la montagne) au plus haut (sommet)
     crag: (random, variant) => rocks(random, GREY, 20 + Math.floor(variant / 2) * 13),
     cliff: random => rocks(random, BROWN, 42),
   }
-  const sprites: [string, Pixels][] = [['bridge', bridge()]]
+  const sprites: [string, Drawing][] = [['bridge', bridge()]]
   for (const kind of Object.keys(painters) as SpriteKind[]) {
     for (let i = 0; i < VARIANTS[kind]; i++) {
       sprites.push([`${kind}${i}`, painters[kind](createRandom(100 + i * 37), i)])
     }
   }
   for (let i = 0; i < FALL_FRAMES; i++) sprites.push([`waterfall${i}`, waterfall(i)])
+
+  TEAMS.forEach((_, team) => {
+    sprites.push([`town${team}`, townCenter(team)])
+    for (const who of ANIMATED) for (const view of VIEWS) for (let i = 0; i < SHEET_CELLS; i++) {
+      sprites.push([`${who}${team}-${view}${i}`, sheetCell(artImage(scene, `${who}-${view}`), i, team)])
+    }
+    for (const [name, knees] of STILL_PEOPLE) for (let i = 0; i < WALK_FRAMES; i++) {
+      sprites.push([`${name}${team}-${i}`, stillPerson(artImage(scene, name), team, i, knees)])
+    }
+  })
+
+  for (const name of ['gold-mine', 'stone-mine'] as const) {
+    const image = artImage(scene, name)
+    sprites.push([name, drawing(image.width, image.height, context => context.drawImage(image, 0, 0))])
+  }
 
   // Rangement par étagères, du plus haut au plus bas, avec 2 pixels d'écart
   sprites.sort((a, b) => b[1].h - a[1].h)

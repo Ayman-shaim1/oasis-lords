@@ -68,6 +68,15 @@ canvas {
   line-height: 1;
 }
 
+.fullscreen {
+  top: 12px;
+  right: 28px;
+}
+
+.fullscreen button {
+  padding: 4px 8px;
+}
+
 .debug {
   top: 12px;
   left: 12px;

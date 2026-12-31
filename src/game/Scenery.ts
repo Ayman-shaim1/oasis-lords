@@ -5,7 +5,7 @@ import {
   BOULDER, BUSH, CLIFF, CRAG, FLOWERS, GOLD, LILY, MAP_SIZE, PALM, REEDS, SPECIES,
   tileHash, TREE, type GameMap,
 } from './map'
-import { SHEET, VARIANTS, type SpriteKind } from './sprites'
+import { ART_SCALE, SHEET, VARIANTS, type SpriteKind } from './sprites'
 
 const CHUNK = 400 // taille d'un morceau de carte, en pixels
 const MARGIN = 72 // les sprites débordent de leur morceau
@@ -13,13 +13,13 @@ const PAINT_BUDGET_MS = 7 // temps de dessin maximum par image
 const MAX_GROUNDS = 220 // sols gardés en mémoire
 
 const OBJECT_SPRITES: Record<number, SpriteKind> = {
-  [PALM]: 'palm', [BOULDER]: 'boulder', [CRAG]: 'crag', [CLIFF]: 'cliff', [GOLD]: 'gold',
+  [PALM]: 'palm', [BOULDER]: 'boulder', [CRAG]: 'crag', [CLIFF]: 'cliff',
 }
 const DECOR_SPRITES: Record<number, SpriteKind> = {
   [BUSH]: 'bush', [FLOWERS]: 'flowers', [REEDS]: 'reeds', [LILY]: 'lily',
 }
 
-interface Sprite { x: number; y: number; frame: string; shadow: number }
+interface Sprite { x: number; y: number; frame: string; shadow: number; scale: number; flip: boolean }
 
 /**
  * Affiche le sol et le décor par morceaux, uniquement autour de l'écran.
@@ -44,6 +44,20 @@ export class Scenery {
     this.paintGround = createGroundPainter(scene, map)
     this.sprites = Array.from({ length: this.cols * this.rows }, () => [])
     for (let y = 0; y < MAP_SIZE; y++) for (let x = 0; x < MAP_SIZE; x++) this.addTile(x, y)
+    for (const mine of map.mines) {
+      const p = toWorld(mine.x, mine.y)
+      const hash = tileHash(mine.x, mine.y)
+      this.add({
+        x: p.x, y: p.y, frame: mine.kind === GOLD ? 'gold-mine' : 'stone-mine',
+        shadow: 34, scale: ART_SCALE * (0.92 + hash * 0.16), flip: hash * 10 % 1 < 0.5,
+      })
+    }
+  }
+
+  private add(sprite: Sprite) {
+    const cx = Math.min(this.cols - 1, Math.max(0, Math.floor(sprite.x / CHUNK)))
+    const cy = Math.min(this.rows - 1, Math.max(0, Math.floor(sprite.y / CHUNK)))
+    this.sprites[cy * this.cols + cx].push(sprite)
   }
 
   private addTile(x: number, y: number) {
@@ -55,11 +69,9 @@ export class Scenery {
     const spread = kind === 'cliff' || kind === 'crag' ? 2 : 6
     const px = Math.round(center.x + (tileHash(x, y, 1) - 0.5) * spread * 2)
     const py = Math.round(center.y + (tileHash(x, y, 2) - 0.5) * spread)
-    const cx = Math.min(this.cols - 1, Math.max(0, Math.floor(px / CHUNK)))
-    const cy = Math.min(this.rows - 1, Math.max(0, Math.floor(py / CHUNK)))
-    this.sprites[cy * this.cols + cx].push({
+    this.add({
       x: px, y: py, frame: this.frameFor(kind, x, y),
-      shadow: object === 0 ? 0 : kind === 'boulder' ? 16 : 21,
+      shadow: object === 0 ? 0 : kind === 'boulder' ? 16 : 21, scale: 1, flip: false,
     })
   }
 
@@ -160,7 +172,8 @@ export class Scenery {
     this.shown.set(id, this.sprites[id].map(s => {
       const image = this.pool.pop() ?? this.scene.add.image(0, 0, SHEET)
       // depth = bas du sprite : ce qui est plus bas passe devant
-      return image.setFrame(s.frame).setOrigin(0.5, 1).setPosition(s.x, s.y + 4).setDepth(s.y).setVisible(true)
+      return image.setFrame(s.frame).setOrigin(0.5, 1).setPosition(s.x, s.y + (s.scale === 1 ? 4 : 19))
+        .setScale(s.scale).setFlipX(s.flip).setDepth(s.y).setVisible(true)
     }))
   }
 
