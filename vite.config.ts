@@ -6,5 +6,6 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   // Phaser pèse environ 1,5 Mo ; il est chargé à part, après l'interface
-  build: { chunkSizeWarningLimit: 1600 },
+  // « docs » sur main : le dossier publié par GitHub Pages
+  build: { chunkSizeWarningLimit: 1600, outDir: 'docs' },
 })
