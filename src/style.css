@@ -113,6 +113,7 @@ canvas {
 
 .commands .row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
 }
@@ -219,4 +220,210 @@ canvas {
   display: flex;
   gap: 6px;
   align-items: center;
+}
+
+.commands .cancel {
+  background: #8a2f22;
+}
+
+.hover-label {
+  top: 0;
+  left: 0;
+  padding: 2px 9px;
+  border: 2px solid #2b1c10;
+  background: #2b1c10e0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.trades {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+/* Écrans tactiles */
+.game canvas {
+  touch-action: none;
+}
+
+.ui .touch-only {
+  display: none;
+}
+
+.zoom-buttons button.active {
+  background: #4f7a2c;
+}
+
+@media (pointer: coarse) {
+  .ui .touch-only {
+    display: block;
+  }
+
+  .commands .close {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 38px;
+    height: 32px;
+    padding: 0;
+  }
+
+  .commands p {
+    padding: 0 38px;
+    line-height: 30px;
+  }
+
+  .key {
+    display: none;
+  }
+}
+
+/* Plus assez large pour centrer le panneau : à droite de la mini-carte */
+@media (max-width: 1350px) {
+  .commands {
+    left: 332px;
+    right: 72px;
+    width: fit-content;
+    margin-inline: auto;
+    transform: none;
+  }
+}
+
+/* Tablette, téléphone couché, petite fenêtre */
+@media (max-width: 1000px), (max-height: 560px) {
+  .minimap {
+    left: 8px;
+    bottom: 8px;
+  }
+
+  .minimap canvas {
+    width: 168px;
+    height: 84px;
+  }
+
+  .commands {
+    left: 194px;
+    right: 60px;
+    bottom: 8px;
+    gap: 5px;
+    box-sizing: border-box;
+    padding: 6px 8px 8px;
+  }
+
+  .commands p,
+  .commands button {
+    font-size: 13px;
+  }
+
+  .commands .row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .commands .row button {
+    flex-wrap: wrap;
+    gap: 0 6px;
+    min-height: 40px;
+    padding: 3px 6px;
+    line-height: 1.25;
+  }
+
+  .commands img {
+    width: 19px;
+    height: 19px;
+  }
+
+  .key {
+    display: none;
+  }
+
+  .zoom-buttons {
+    right: 8px;
+    bottom: 8px;
+  }
+
+  .resources {
+    top: 6px;
+    gap: 12px;
+    padding: 3px 12px;
+    font-size: 14px;
+  }
+
+  .resources span {
+    gap: 5px;
+    min-width: 52px;
+  }
+
+  .resources img {
+    width: 22px;
+    height: 22px;
+  }
+
+  .fullscreen {
+    top: 6px;
+    right: 8px;
+  }
+
+  .debug {
+    top: 6px;
+    left: 8px;
+  }
+}
+
+/* Téléphone debout : réserves en haut, panneau sur toute la largeur en bas */
+@media (max-width: 640px) {
+  .resources {
+    left: 6px;
+    right: 6px;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 3px 8px;
+    transform: none;
+  }
+
+  .resources span {
+    min-width: 0;
+  }
+
+  .minimap {
+    top: 44px;
+    left: 6px;
+    bottom: auto;
+  }
+
+  .minimap canvas {
+    width: 140px;
+    height: 70px;
+  }
+
+  .fullscreen {
+    top: 44px;
+    right: 6px;
+  }
+
+  .zoom-buttons {
+    top: 84px;
+    right: 6px;
+    bottom: auto;
+  }
+
+  .commands {
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    width: auto;
+  }
+
+  .debug {
+    top: 134px;
+    left: 6px;
+  }
+
+  .end {
+    box-sizing: border-box;
+    width: calc(100% - 24px);
+    padding: 18px;
+  }
 }

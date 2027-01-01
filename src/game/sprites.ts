@@ -1,6 +1,10 @@
 import type * as Phaser from 'phaser'
 import barracks from '../assets/sprites/barracks.png'
 import construction from '../assets/sprites/construction.png'
+import lumberCamp from '../assets/sprites/lumber-camp.png'
+import market from '../assets/sprites/market.png'
+import miningCamp from '../assets/sprites/mining-camp.png'
+import town from '../assets/sprites/town.png'
 import { createRandom } from './map'
 import { Pixels } from './pixels'
 
@@ -218,86 +222,8 @@ function waterfall(frame: number) {
   return p
 }
 
-/** Couleurs de chaque équipe, du plus sombre au plus clair : bleu, rouge. */
-const TEAMS = [
-  [0x142a6b, 0x1f45a8, 0x2f6bdc, 0x6fa4f5],
-  [0x5e1216, 0x98201f, 0xcc3a2c, 0xf0806a],
-]
-const WALL = [0x6f6252, 0x8c7d68, 0xb5a487, 0xd0bf9f, 0xe4d6b8]
-const ROOF = [0x6e2f1c, 0x94431f, 0xb95a2a, 0xd67a3c]
-
-/**
- * Bloc isométrique en pierre. (cx, base) est son coin avant, `half` la moitié
- * de sa largeur à l'écran.
- */
-function block(p: Pixels, cx: number, base: number, half: number, height: number) {
-  for (let x = -half; x <= half; x++) {
-    const bottom = base - Math.abs(x) / 2
-    for (let h = 0; h <= height; h++) {
-      const row = Math.floor(h / 5), joint = (Math.abs(x) + (row % 2) * 5) % 10 === 0
-      let tone = x < 0 ? 3 : 1
-      if (h % 5 === 0 || joint) tone -= 1
-      if (h > height - 2) tone += 1
-      p.set(cx + x, bottom - h, WALL[tone])
-    }
-    const depth = (half - Math.abs(x)) / 2
-    for (let y = -depth; y <= depth; y++) p.set(cx + x, base - half / 2 - height + y, WALL[4])
-  }
-}
-
-/** Toit à quatre pans posé sur un bloc de mêmes dimensions. */
-function roof(p: Pixels, cx: number, base: number, half: number, rise: number, tones: number[]) {
-  const middle = base - half / 2
-  for (let x = -half; x <= half; x++) {
-    const eave = middle + (half - Math.abs(x)) / 2
-    const top = middle - rise * (1 - Math.abs(x) / half)
-    for (let y = Math.round(top); y <= eave; y++) {
-      const slope = (eave - y) / Math.max(1, eave - top)
-      const rows = Math.floor(slope * rise * 0.32)
-      const seam = (slope * rise * 0.32) % 1 < 0.3
-      let tone = (x < 0 ? 2 : 1) + (seam ? -1 : 0) + ((Math.abs(x) + rows * 3) % 6 === 0 ? 1 : 0)
-      if (eave - y < 2) tone = 0
-      p.set(cx + x, y, tones[Math.min(3, Math.max(0, tone))])
-    }
-  }
-}
-
-function townCenter(team: number) {
-  const p = new Pixels(140, 138)
-  const cx = 70, front = 132, color = TEAMS[team]
-  block(p, cx, front, 62, 4) // socle
-  block(p, cx, front - 12, 48, 26) // grande salle
-
-  // Fenêtres, porte et auvent aux couleurs de l'équipe
-  const wall = (x: number, h: number) => front - 12 - Math.abs(x) / 2 - h
-  for (const x0 of [-40, -14, 11, 37]) {
-    for (let x = x0; x < x0 + 4; x++) for (let h = 10; h < 19; h++) p.set(cx + x, wall(x, h), h === 10 ? WALL[4] : 0x2f2a36)
-  }
-  for (let x = -32; x <= -20; x++) {
-    const arch = 17 - Math.abs(x + 26) * 0.5
-    for (let h = 0; h < arch; h++) p.set(cx + x, wall(x, h), Math.abs(x + 26) > 5 ? WALL[1] : x % 3 ? 0x5a3820 : 0x3c2414)
-  }
-  for (let x = 17; x <= 34; x++) for (let k = 0; k < 7; k++) {
-    p.set(cx + x + k * 0.6, wall(x, 19) + k, color[Math.floor(x / 3) % 2 ? 3 : 1])
-  }
-
-  roof(p, cx, front - 36, 54, 34, ROOF)
-  const towerFront = front - 56
-  block(p, cx, towerFront, 17, 22)
-  for (const x0 of [-10, 7]) p.rect(cx + x0, towerFront - 19, 3, 8, 0x2f2a36)
-  for (let x = -17; x <= 17; x++) for (let k = 0; k < 3; k++) {
-    p.set(cx + x, towerFront - Math.abs(x) / 2 - 6 + k, color[x < 0 ? 2 : 1])
-  }
-  roof(p, cx, towerFront - 20, 20, 20, color)
-
-  p.rect(cx, 3, 1, 20, 0x3c2414)
-  for (let x = 0; x < 15; x++) {
-    const wave = Math.round(Math.sin(x * 0.55))
-    for (let y = 0; y < 8 - Math.floor(x / 6); y++) p.set(cx + 1 + x, 4 + y + wave, color[y < 2 ? 3 : 2])
-  }
-  p.outline(0x241a16)
-  return p
-}
+/** Équipes : bleu, rouge. */
+const TEAMS = [0, 1]
 
 // --- Dessins importés (src/assets) -------------------------------------------
 // Ils sont deux fois plus fins que le reste du décor : affichés à moitié taille.
@@ -322,6 +248,8 @@ export const resourceFrame = (art: ResourceArt, stage: number) => `${art}-${stag
 
 /** Étapes d'un chantier : fondations, charpente, murs, maison finie. */
 export const BUILD_STAGES = 4
+/** Bâtiments dessinés sur une ligne : une image par étape. */
+const SITES = { barracks, lumberCamp, miningCamp, market }
 
 // Personnages : une planche par activité, une ligne par vue, quatre poses par
 // ligne. Le dossier contient aussi water et carry_water : les ajouter ici
@@ -349,7 +277,8 @@ export const deathFrame = (team: number, pose: number) => `soldier${team}-death-
 export function loadArt(scene: Phaser.Scene) {
   for (const name of [...RESOURCE_ARTS, ...EFFECTS]) scene.load.image(`art-${name}`, RESOURCE_SHEETS[`../assets/resources/${name}.png`])
   scene.load.image('art-construction', construction)
-  scene.load.image('art-barracks', barracks)
+  scene.load.image('art-town', town)
+  for (const [name, url] of Object.entries(SITES)) scene.load.image(`art-${name}`, url)
   scene.load.image('art-soldier-death', UNIT_SHEETS['../assets/units/soldier/death.png'])
   for (const look of LOOKS) for (const action of actionsOf(look)) {
     const url = UNIT_SHEETS[`../assets/units/${look}/${action}.png`]
@@ -410,7 +339,8 @@ function teamSheet(image: HTMLImageElement, team: number) {
 
 /** Texture unique contenant tous les sprites : la carte graphique dessine tout d'un coup. */
 export const SHEET = 'sprites'
-const SHEET_SIZE = 2048
+const SHEET_W = 2048
+const SHEET_H = 4096
 
 export function createSprites(scene: Phaser.Scene) {
   const painters: Record<SpriteKind, (random: Random, variant: number) => Pixels> = {
@@ -428,13 +358,16 @@ export function createSprites(scene: Phaser.Scene) {
   for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`farm-${i}`, farm(i)])
   for (let i = 0; i < FALL_FRAMES; i++) sprites.push([`waterfall${i}`, waterfall(i)])
 
-  TEAMS.forEach((_, team) => {
-    sprites.push([`town${team}`, townCenter(team)])
+  for (const team of TEAMS) {
+    // Toujours terminé : seule la dernière étape existe
+    sprites.push([`town${team}-${BUILD_STAGES - 1}`, sheetCell(teamSheet(artImage(scene, 'town'), team), 1, 1, 0, 0)])
     // Première ligne : un mur, pas encore utilisé
     const houses = teamSheet(artImage(scene, 'construction'), team)
     for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`house${team}-${i}`, sheetCell(houses, BUILD_STAGES, 2, 1, i)])
-    const camps = teamSheet(artImage(scene, 'barracks'), team)
-    for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`barracks${team}-${i}`, sheetCell(camps, BUILD_STAGES, 1, 0, i)])
+    for (const name of Object.keys(SITES)) {
+      const sheet = teamSheet(artImage(scene, name), team)
+      for (let i = 0; i < BUILD_STAGES; i++) sprites.push([`${name}${team}-${i}`, sheetCell(sheet, BUILD_STAGES, 1, 0, i)])
+    }
     const deaths = teamSheet(artImage(scene, 'soldier-death'), team)
     for (let i = 0; i < POSES; i++) sprites.push([deathFrame(team, i), sheetCell(deaths, POSES, 1, 0, i)])
     for (const look of LOOKS) for (const action of actionsOf(look)) {
@@ -443,7 +376,7 @@ export function createSprites(scene: Phaser.Scene) {
         sprites.push([unitFrame(look, team, action, view, pose), sheetCell(sheet, POSES, VIEWS, view, pose)])
       }
     }
-  })
+  }
 
   const addRow = (name: string, count: number) => {
     const sheet = teamSheet(artImage(scene, name), 0)
@@ -454,22 +387,22 @@ export function createSprites(scene: Phaser.Scene) {
 
   // Rangement par étagères, du plus haut au plus bas, avec 2 pixels d'écart
   sprites.sort((a, b) => b[1].h - a[1].h)
-  const texture = scene.textures.createCanvas(SHEET, SHEET_SIZE, SHEET_SIZE)!
+  const texture = scene.textures.createCanvas(SHEET, SHEET_W, SHEET_H)!
   let x = 0, y = 0, shelf = 0
   for (const [name, p] of sprites) {
-    if (x + p.w > SHEET_SIZE) {
+    if (x + p.w > SHEET_W) {
       x = 0
       y += shelf + 2
       shelf = 0
     }
-    if (y + p.h > SHEET_SIZE) throw new Error('Planche de sprites trop petite : augmenter SHEET_SIZE')
+    if (y + p.h > SHEET_H) throw new Error('Planche de sprites trop petite : augmenter SHEET_H')
     p.drawTo(texture.context, x, y)
     const frame = texture.add(name, 0, x, y, p.w, p.h)!
     if (p.trim) frame.setTrim(p.trim.w, p.trim.h, p.trim.x, p.trim.y, p.w, p.h)
     x += p.w + 2
     shelf = Math.max(shelf, p.h)
   }
-  if (import.meta.env.DEV) console.info(`Sprites : ${sprites.length} images, ${y + shelf} px sur ${SHEET_SIZE}`)
+  if (import.meta.env.DEV) console.info(`Sprites : ${sprites.length} images, ${y + shelf} px sur ${SHEET_H}`)
   texture.refresh()
 
   const frames = Array.from({ length: FALL_FRAMES }, (_, i) => ({ key: SHEET, frame: `waterfall${i}` }))

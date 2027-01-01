@@ -7,11 +7,16 @@ const EDGE = 26 // largeur de la bande de défilement au bord de l'écran
 // Hors plein écran, le curseur dépasse souvent le bord : on continue un instant
 const OUTSIDE_MS = 1200
 
-/** Caméra façon Age of Empires II : curseur au bord de l'écran, flèches, clic du milieu, molette. */
+const PINCH = 1.35 // écartement des doigts pour changer de zoom
+
+/** Caméra façon Age of Empires II : curseur au bord de l'écran, flèches, clic du milieu, molette. Au doigt : glisser, pincer. */
 export class CameraControls {
   private scene: Phaser.Scene
   private cursors: Phaser.Types.Input.Keyboard.CursorKeys
   private wheel = 0
+  private pinch = 0 // écart entre les deux doigts au dernier changement
+  /** Vrai quand un doigt trace un rectangle au lieu de déplacer la carte. */
+  boxing = false
   /** Position du curseur dans la fenêtre ; null = ne pas défiler. */
   private cursor: { x: number; y: number; leftAt: number } | null = null
   private listeners = new Set<() => void>()
@@ -22,9 +27,17 @@ export class CameraControls {
     this.cursors = scene.input.keyboard!.createCursorKeys()
     this.trackCursor()
     scene.input.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (!p.middleButtonDown()) return
+      if (this.pinching()) return
+      const sliding = p.wasTouch && p.isDown && !this.boxing && p.getDistance() > 6
+      if (!sliding && !p.middleButtonDown()) return
       const { zoom } = scene.cameras.main
       this.move((p.prevPosition.x - p.x) / zoom, (p.prevPosition.y - p.y) / zoom)
+    })
+    scene.input.addPointer(1) // deuxième doigt
+    // Garder le même endroit au centre quand l'écran tourne ou change de taille
+    scene.scale.on('resize', (size: Phaser.Structs.Size, _b: unknown, _d: unknown, width: number, height: number) => {
+      const cam = scene.cameras.main
+      cam.setScroll(cam.scrollX + (width - size.width) / 2, cam.scrollY + (height - size.height) / 2)
     })
     scene.input.on('wheel', (_p: unknown, _o: unknown, _dx: number, dy: number) => {
       this.wheel += dy
@@ -32,6 +45,23 @@ export class CameraControls {
       this.changeZoom(-Math.sign(this.wheel))
       this.wheel = 0
     })
+  }
+
+  /** Deux doigts : les écarter ou les rapprocher change le zoom. */
+  private pinching() {
+    const { pointer1, pointer2 } = this.scene.input
+    if (!pointer1.isDown || !pointer2?.isDown) {
+      this.pinch = 0
+      return false
+    }
+    const distance = Math.hypot(pointer1.x - pointer2.x, pointer1.y - pointer2.y)
+    this.pinch ||= distance
+    const step = distance > this.pinch * PINCH ? 1 : distance < this.pinch / PINCH ? -1 : 0
+    if (step) {
+      this.pinch = distance
+      this.changeZoom(step)
+    }
+    return true
   }
 
   private trackCursor() {
@@ -56,6 +86,11 @@ export class CameraControls {
     const axis = (v: number, size: number) => Number(v > size - EDGE) - Number(v < EDGE)
     const area = this.scene.game.canvas.getBoundingClientRect()
     return [axis(cursor.x - area.left, area.width), axis(cursor.y - area.top, area.height)]
+  }
+
+  /** Vrai si le curseur est sur la carte, pas sur un bouton ni hors de la page. */
+  get overMap() {
+    return this.cursor?.leftAt === Infinity
   }
 
   // Lecture du zoom par React (useSyncExternalStore)

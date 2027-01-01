@@ -2,13 +2,17 @@ import * as Phaser from 'phaser'
 import { toTile, toWorld } from './iso'
 import type { Point } from './map'
 import { BUILD_STAGES, SHEET } from './sprites'
-import { BUILDINGS, type BuildKind } from './rules'
+import { BUILDINGS, type BuildingKind, type BuildKind } from './rules'
 import { drawBar } from './UnitViews'
 import { PLAYER, type Building, type World } from './World'
 
 // Échelle : le socle dessiné couvre exactement ses cases. Marge : pixels vides dessous.
-const DRAWN: Record<BuildKind, { scale: number; margin: number }> = {
-  house: { scale: 2 / 3, margin: 8 }, farm: { scale: 1, margin: 0 }, barracks: { scale: 0.5, margin: 2 },
+// `tall` : hauteur au-dessus du centre, pour les clics et la barre de vie.
+const DRAWN: Record<BuildingKind, { scale: number; margin: number; tall: number }> = {
+  town: { scale: 0.5, margin: 2, tall: 120 }, house: { scale: 2 / 3, margin: 8, tall: 46 },
+  farm: { scale: 1, margin: 0, tall: 46 }, barracks: { scale: 0.5, margin: 2, tall: 74 },
+  market: { scale: 0.5, margin: 2, tall: 74 },
+  lumberCamp: { scale: 0.5, margin: 2, tall: 48 }, miningCamp: { scale: 0.5, margin: 2, tall: 48 },
 }
 const FARM_DEPTH = -0.8 // au sol, sous les unités et leurs cercles
 const TOP = 900_000
@@ -33,12 +37,12 @@ export class BuildingViews {
       .setDepth(TOP).setAlpha(0.65).setVisible(false)
   }
 
-  private frameOf(kind: BuildKind, team: number, progress: number) {
+  private frameOf(kind: BuildingKind, team: number, progress: number) {
     const stage = progress >= 1 ? BUILD_STAGES - 1 : Math.floor(progress * (BUILD_STAGES - 1))
     return kind === 'farm' ? `farm-${stage}` : `${kind}${team}-${stage}`
   }
 
-  private place(image: Phaser.GameObjects.Image, kind: BuildKind, at: Point) {
+  private place(image: Phaser.GameObjects.Image, kind: BuildingKind, at: Point) {
     const { half } = BUILDINGS[kind], { scale, margin } = DRAWN[kind]
     const front = toWorld(at.x + half, at.y + half)
     return image.setOrigin(0.5, 1).setScale(scale).setPosition(front.x, front.y + margin * scale)
@@ -46,9 +50,9 @@ export class BuildingViews {
 
   private create(b: Building) {
     const p = toWorld(b.x, b.y)
-    const image = this.scene.add.image(p.x, p.y + 36, SHEET, `town${b.team}`).setOrigin(0.5, 1)
+    const image = this.scene.add.image(0, 0, SHEET, this.frameOf(b.kind, b.team, b.progress))
       .setDepth(b.kind === 'farm' ? FARM_DEPTH : p.y)
-    if (b.kind !== 'town') this.place(image, b.kind, b)
+    this.place(image, b.kind, b)
     this.sprites.set(b, image)
     return image
   }
@@ -75,7 +79,7 @@ export class BuildingViews {
     if (this.sprites.size > this.world.buildings.length) this.dropDestroyed()
     for (const b of this.world.buildings) {
       const image = this.sprites.get(b) ?? this.create(b)
-      if (b.kind !== 'town') image.setFrame(this.frameOf(b.kind, b.team, b.progress))
+      image.setFrame(this.frameOf(b.kind, b.team, b.progress))
       if (b.progress < 1) {
         const p = toWorld(b.x, b.y)
         this.bars.fillStyle(0x17120d).fillRect(p.x - 17, p.y - 58, 34, 5)
@@ -84,7 +88,7 @@ export class BuildingViews {
       const { hp } = BUILDINGS[b.kind]
       if (b.hp < hp) {
         const p = toWorld(b.x, b.y)
-        drawBar(this.bars, p.x, p.y - 50 - b.half * 10, 44, b.hp / hp)
+        drawBar(this.bars, p.x, p.y - DRAWN[b.kind].tall - 8, 44, b.hp / hp)
       }
     }
     if (!selected) return
@@ -102,6 +106,8 @@ export class BuildingViews {
     this.ghostGround.fillStyle(allowed ? 0x7ed957 : 0xff3020, 0.35).fillPoints(this.diamond(at, BUILDINGS[kind].half), true)
   }
 
+  imageOf = (b: Building) => this.sprites.get(b)
+
   /** Bâtiment dessiné sous ce point, le plus en avant d'abord. */
   buildingAt(x: number, y: number, team: number) {
     let best: Building | null = null, farm: Building | null = null
@@ -114,9 +120,9 @@ export class BuildingViews {
         continue
       }
       const p = toWorld(b.x, b.y)
-      const width = b.half * 28, height = b.kind === 'house' ? 42 : 70
+      const width = b.half * 28
       if (b.team !== team || Math.abs(x - p.x) > width) continue
-      if (y < p.y - height || y > p.y + b.half * 17 - Math.abs(x - p.x) / 2) continue
+      if (y < p.y - DRAWN[b.kind].tall || y > p.y + b.half * 17 - Math.abs(x - p.x) / 2) continue
       if (!best || p.y > toWorld(best.x, best.y).y) best = b
     }
     return best ?? farm

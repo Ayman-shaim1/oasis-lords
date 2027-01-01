@@ -3,8 +3,8 @@ import {
 } from './map'
 import { Pathfinder, tileIndex } from './pathfinding'
 import {
-  AMOUNTS, BUILDINGS, CARRY_MAX, ENEMY_GUARDS, GATHER_PER_SECOND, SEARCH_RADIUS, sourceStage, START_STOCK,
-  TRAIN_QUEUE, TRAINS, UNITS,
+  ACCEPTS, AMOUNTS, BUILDINGS, CARRY_MAX, ENEMY_GUARDS, GATHER_PER_SECOND, SEARCH_RADIUS, sourceStage, START_STOCK,
+  TRADE, TRAIN_QUEUE, TRAINS, UNITS,
   type BuildingKind, type BuildKind, type Cost, type Resource, type Stock, type UnitKind,
 } from './rules'
 import type { Look } from './sprites'
@@ -15,6 +15,7 @@ export type Team = typeof PLAYER | typeof ENEMY
 
 const START_LOOKS: Look[] = ['male', 'female', 'male', 'female', 'male']
 const REACH = 1.6 // cases : portée d'une arme, diagonale comprise
+const CAMP_RADIUS = 10 // cases : récolte autour d'un camp terminé
 const THINK_SECONDS = 0.5 // délai entre deux recherches de cible ou de chemin
 const GUARD_RADIUS = 14 // cases : un garde ennemi ne poursuit pas plus loin
 
@@ -215,6 +216,44 @@ export class World {
     return building
   }
 
+  /** Ce que coûte un échange : la ressource pour vendre, de l'or pour acheter. */
+  tradeCost = (kind: Resource, buying: boolean): Cost => buying ? { gold: TRADE.buy } : { [kind]: TRADE.lot }
+
+  /** Échange un lot contre de l'or, dans un marché terminé. */
+  trade(market: Building, kind: Resource, buying: boolean) {
+    const cost = this.tradeCost(kind, buying)
+    const open = market.kind === 'market' && market.progress >= 1 && market.hp > 0
+    if (!open || kind === 'gold' || this.missing(cost, market.team).length) return
+    this.pay(market.team, cost)
+    if (buying) this.addStock(market.team, kind, TRADE.lot)
+    else this.addStock(market.team, 'gold', TRADE.sell)
+  }
+
+  /** Remboursement d'un chantier annulé : la part pas encore bâtie. */
+  refund({ kind, progress }: Building): Cost {
+    const { cost } = BUILDINGS[kind]
+    return Object.fromEntries((Object.keys(cost) as Resource[]).map(r => [r, Math.round(cost[r]! * (1 - progress))]))
+  }
+
+  cancelBuild(building: Building) {
+    if (building.progress >= 1 || !this.buildings.includes(building)) return
+    const refund = this.refund(building)
+    this.removeBuilding(building)
+    for (const kind of Object.keys(refund) as Resource[]) this.addStock(building.team, kind, refund[kind]!)
+  }
+
+  private removeBuilding(b: Building) {
+    this.buildings.splice(this.buildings.indexOf(b), 1)
+    for (const t of square(b, b.half)) this.map.objects[t.y][t.x] = NOTHING
+    this.paths.refresh()
+    for (const u of this.units) {
+      if (u.site?.building === b) this.stop(u)
+      // Le dépôt a peut-être disparu : en chercher un autre
+      if (u.delivering && u.hp > 0 && b.kind !== 'town') this.goDeliver(u)
+    }
+    this.onDestroyed(b)
+  }
+
   /** Envoie des unités travailler sur un chantier. */
   sendToSite(units: Unit[], building: Building) {
     for (const u of units) {
@@ -378,12 +417,8 @@ export class World {
     for (let i = this.buildings.length - 1; i >= 0; i--) {
       const b = this.buildings[i]
       if (b.hp > 0) continue
-      this.buildings.splice(i, 1)
-      for (const t of square(b, b.half)) this.map.objects[t.y][t.x] = NOTHING
-      this.paths.refresh()
+      this.removeBuilding(b)
       if (b.kind === 'town') this.winner = b.team === PLAYER ? ENEMY : PLAYER
-      for (const u of this.units) if (u.site?.building === b) this.stop(u)
-      this.onDestroyed(b)
       lost = true
     }
     if (lost) this.changed()
@@ -487,10 +522,12 @@ export class World {
     return tiles.flatMap(t => ring(t, 1)).filter(p => this.paths.isOpen(p.x, p.y))
   }
 
+  /** Rapporte sa charge au dépôt accessible le plus proche. */
   private goDeliver(u: Unit) {
-    const town = this.buildings.find(b => b.team === u.team && b.kind === 'town')!
+    const kind = u.carrying!.kind
+    const depots = this.buildings.filter(b => b.team === u.team && b.progress >= 1 && ACCEPTS[b.kind]?.includes(kind))
     const taken = this.takenBy(this.units.filter(other => other !== u))
-    const doors = ring({ x: town.x - 0.5, y: town.y - 0.5 }, town.half + 0.5)
+    const doors = depots.flatMap(b => ring({ x: b.x - 0.5, y: b.y - 0.5 }, b.half + 0.5))
       .filter(p => this.paths.canReach(u, p))
       // Une place occupée reste possible, mais compte comme un détour
       .map(p => ({ p, d: Math.hypot(p.x + 0.5 - u.x, p.y + 0.5 - u.y) + (taken.has(tileIndex(p)) ? 4 : 0) }))
@@ -567,7 +604,15 @@ export class World {
     const next = this.buildings
       .filter(b => b.team === u.team && b.progress < 1 && Math.hypot(b.x - u.x, b.y - u.y) < SEARCH_RADIUS)
       .sort((a, b) => Math.hypot(a.x - u.x, a.y - u.y) - Math.hypot(b.x - u.x, b.y - u.y))[0]
-    if (next) this.joinSite(u, next)
+    if (next && this.joinSite(u, next)) return
+    // Un camp sert tout de suite : récolter autour
+    const camp = building.kind === 'lumberCamp' || building.kind === 'miningCamp'
+    const near = { x: Math.floor(building.x), y: Math.floor(building.y) }
+    if (camp) ACCEPTS[building.kind]!.some(kind => {
+      const found = this.startJob(u, kind, near, CAMP_RADIUS)
+      if (found && u.carrying?.kind !== kind) u.carrying = null
+      return found
+    })
   }
 
   private face(u: Unit, tiles: Point[]) {

@@ -23,13 +23,22 @@ export function sourceStage(kind: Resource, left: number) {
 
 // Bâtiments. `half` : moitié du côté, en cases ; `seconds` : pour un seul bâtisseur ;
 // `room` : places de population.
-export type BuildKind = 'house' | 'farm' | 'barracks'
+export type BuildKind = 'house' | 'farm' | 'barracks' | 'lumberCamp' | 'miningCamp' | 'market'
 export type BuildingKind = 'town' | BuildKind
 export const BUILDINGS: Record<BuildingKind, { cost: Cost; half: number; seconds: number; hp: number; room: number }> = {
   town: { cost: {}, half: 2, seconds: 100, hp: 800, room: 5 },
   house: { cost: { wood: 30 }, half: 1, seconds: 20, hp: 200, room: 5 },
   farm: { cost: { wood: 60 }, half: 1.5, seconds: 20, hp: 100, room: 0 },
   barracks: { cost: { wood: 120 }, half: 1.5, seconds: 35, hp: 500, room: 0 },
+  lumberCamp: { cost: { wood: 50 }, half: 1, seconds: 15, hp: 200, room: 0 },
+  miningCamp: { cost: { wood: 50 }, half: 1, seconds: 15, hp: 200, room: 0 },
+  market: { cost: { wood: 100 }, half: 1.5, seconds: 30, hp: 300, room: 0 },
+}
+/** Marché : or reçu en vendant `lot` unités d'une ressource, et or payé pour les acheter. */
+export const TRADE = { lot: 50, sell: 30, buy: 70 }
+/** Ressources que les villageois peuvent déposer dans chaque bâtiment. */
+export const ACCEPTS: Partial<Record<BuildingKind, Resource[]>> = {
+  town: ['food', 'wood', 'gold', 'stone'], lumberCamp: ['wood'], miningCamp: ['gold', 'stone'],
 }
 
 // Unités. `speed` : cases par seconde ; `period` : secondes entre deux coups ;

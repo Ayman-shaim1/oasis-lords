@@ -134,6 +134,14 @@ export class Scenery {
     this.redraw(old, old.shadow)
   }
 
+  /** Image affichée pour cette case, si elle est à l'écran. */
+  imageAt(tile: Point) {
+    const s = this.spriteAt(tile)
+    if (!s) return
+    const id = this.chunkOf(s)
+    return this.shown.get(id)?.[this.sprites[id].indexOf(s)]
+  }
+
   /** Montre une ressource plus ou moins entamée. */
   wear(tile: Point, stage: number) {
     const s = this.spriteAt(tile)

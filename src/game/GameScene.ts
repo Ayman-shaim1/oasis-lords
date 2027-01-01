@@ -54,7 +54,7 @@ export class GameScene extends Phaser.Scene {
     this.views.onStrike = u => this.scenery.strike(drawn(u.job!.source), toWorld(u.x, u.y))
     this.buildings = new BuildingViews(this, this.world)
     this.camera = new CameraControls(this)
-    this.selection = new SelectionControls(this, this.world, this.views, this.buildings)
+    this.selection = new SelectionControls(this, this.world, this.views, this.buildings, this.scenery, this.camera)
     this.goHome()
     this.input.keyboard!.on('keydown-H', () => this.goHome())
 
@@ -91,7 +91,7 @@ export class GameScene extends Phaser.Scene {
   update(_time: number, delta: number) {
     this.camera.update(delta)
     this.world.update(Math.min(delta / 1000, MAX_STEP))
-    this.selection.update()
+    this.selection.update(this.camera.overMap)
     this.views.update(this.selection.selected)
     this.buildings.update(this.selection.building)
   }

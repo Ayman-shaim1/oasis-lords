@@ -120,6 +120,8 @@ export class UnitViews {
     }
   }
 
+  imageOf = (u: Unit) => this.sprites.get(u)
+
   /** Unité dessinée sous ce point (en pixels du monde), la plus en avant d'abord. */
   unitAt(x: number, y: number, team: number) {
     let best: Unit | null = null
